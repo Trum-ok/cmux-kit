@@ -153,7 +153,7 @@ function renderProjects(){
     const workspaces=all.filter(w=>w.extra?.kind!=="home")
     header("Workspaces")
     if(!collapsed().Workspaces)for(const [index,w] of workspaces.entries()){
-      out.push({id:"space-"+w.id,space:w.id,title:`${index+1}. ${w.name}`})
+      out.push({id:"space-"+w.id,space:w.id,number:index+1,title:w.name})
     }
     function header(title){out.push({id:title,title,section:true})}
     function add(items,key,indent){
@@ -285,6 +285,14 @@ function renderProjects(){
               ()=>show(item().limit>=item().count?5:item().count))]:[])
           ]))
       }
+      if(r.number)return hitRow(ZStack([
+        Row({title:" ",selected:()=>selection()?.space===r.space}),
+        HStack({spacing:6},[
+          Text(()=>item().number+".").font("body").monospaced().color("#9198A1").lineLimit(1),
+          Text(()=>item().title).font("body").lineLimit(1).truncation("tail"),
+          Spacer()
+        ]).frame({maxWidth:"infinity",alignment:"leading"}).paddingHorizontal(8)
+      ]).onTap(()=>activate(item())))
       const selected=r.chat?()=>selection()?.chat===r.chat:()=>!r.folder&&selection()?.space===r.space
       const row=Row({title:r.chat?" ":()=>indent+item().title,symbol:r.folder?"folder":null,selected})
       if(r.chat)return hitRow(ZStack([
