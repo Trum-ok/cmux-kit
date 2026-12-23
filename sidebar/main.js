@@ -44,8 +44,7 @@ function renderProjects(){
   })
   function openTarget(r){
     if(r.chat){
-      const action=r.space?"agent.openSessionTab":"agent.openSessionWorkspace"
-      return cmux.actions.run(action,{session:r.chat,...(r.host?{host:r.host}:{})})
+      return cmux.actions.run("agent.openSessionTab",{session:r.chat,...(r.host?{host:r.host}:{})})
     }
     const workspace=spaces.value()?.find(w=>w.id===r.space)
     if(!workspace)throw new Error("This workspace has already closed")
