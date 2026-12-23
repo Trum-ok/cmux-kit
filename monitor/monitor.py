@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Локальные показатели Mac и фокус окна cmux без записи истории."""
+"""Report local Mac usage and cmux window focus without recording history."""
 import json
 import socket
 import ctypes as c
@@ -31,7 +31,7 @@ def read(old):
     return ticks, f"{round(cpu)},{min(100,max(0,round(ram)))}"
 
 def focus(stream):
-    # workspace.list возвращает выбор демона, независимый от активного окна macOS.
+    # workspace.list reports the daemon selection independently of macOS window focus.
     stream.write(b'{"id":1,"method":"snapshot.get","params":{}}\n')
     stream.flush()
     tree = json.loads(stream.readline())["result"]["topology"]
@@ -71,7 +71,7 @@ def run():
                         now = time.monotonic()
                         due = now >= deadline
                         if due:
-                            # При откате предпросмотра сразу возвращаемся к сохранённому монитору.
+                            # Restore the saved monitor immediately when a preview rolls back.
                             if not source.exists() or not source.with_name("catalog.json").exists():
                                 return
                             if source.read_bytes() != original:

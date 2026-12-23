@@ -12,7 +12,7 @@ function renderProjects(){
     if(!target||!actual||actual===target.before)return
     if(target.chat?actual.chat===target.chat:actual.space===target.space)setPending(null)
   })
-  // Выделение меняется чаще состава списка и не должно запускать группировку чатов.
+  // Selection changes frequently and should not trigger chat regrouping.
   const selection=computed(()=>pending()||windowFocus())
   function openTarget(r){
     if(r.chat){
@@ -20,14 +20,14 @@ function renderProjects(){
       return cmux.actions.run(action,{session:r.chat,...(r.host?{host:r.host}:{})})
     }
     const workspace=spaces.value()?.find(w=>w.id===r.space)
-    if(!workspace)throw new Error("Воркспейс уже закрыт")
+    if(!workspace)throw new Error("This workspace has already closed")
     return cmux.actions.run("goToWorkspace",{workspace:workspace.extra?.key||workspace.id})
   }
   async function activate(r){
     const request=++navigation
     const before=windowFocus()
     try{
-      // cmux передаёт жест пользователя только до первого await.
+      // cmux preserves the user gesture only until the first await.
       const opening=openTarget(r)
       const chat=r.chat||(before?.space===r.space?before.chat:null)
       if(!pending()&&before?.space===r.space&&chat===before?.chat){
@@ -42,7 +42,7 @@ function renderProjects(){
     }catch(e){
       if(request!==navigation)return
       setPending(null)
-      cmux.toast({title:r.chat?"Не удалось открыть чат":"Не удалось переключить воркспейс",
+      cmux.toast({title:r.chat?"Could not open the chat":"Could not switch workspaces",
         message:String(e.message||e),tone:"warning"})
     }
   }
@@ -51,7 +51,7 @@ function renderProjects(){
   async function chooseProject(){
     try{await cmux.actions.run("openFolder",{})}
     catch(e){
-      cmux.toast({title:"Не удалось открыть выбор папки",message:"Проверь actions:run в Settings → Apps → Mac Monitor. "+String(e.message||e),tone:"warning"})
+      cmux.toast({title:"Could not open the folder picker",message:"Check actions:run in Settings → Apps → Mac Monitor. "+String(e.message||e),tone:"warning"})
     }
   }
   async function readFolder(id,attempt=0){
@@ -64,7 +64,7 @@ function renderProjects(){
       }
       if(!path)return
       setAdded([...added().filter(x=>x.path!==path),{id,path}])
-    }catch(e){cmux.toast({title:"Не удалось определить папку проекта",message:String(e.message||e),tone:"warning"})}
+    }catch(e){cmux.toast({title:"Could not find the project folder",message:String(e.message||e),tone:"warning"})}
   }
   // Folder workspaces may appear after the picker closes, before the first chat.
   let known=null
@@ -127,12 +127,12 @@ function renderProjects(){
     }
     header("Recents")
     if(!collapsed().Recents)add(recent,"recent",false)
-    // При перестановке AppKit оставляет старый порядок проверки перекрывающихся областей.
+    // After a reorder, AppKit still tests overlapping regions in their previous order.
     const next=JSON.stringify(out.map(r=>r.id))
     if(order!==next){order=next;revision++}
     return out.map(r=>({...r,renderKey:revision+"-"+r.id}))
   })
-  // Вложенный элемент в точке (0,0) исключает повторное смещение строки при hitTest cmux.
+  // Nesting the element at (0, 0) keeps cmux from applying the row offset twice during hit testing.
   const hitRow=view=>VStack({spacing:0},[view])
   return VStack({spacing:0},[
     ()=>model().length?null:chats.status()==="loading"?ProgressView():
@@ -176,9 +176,9 @@ function winterRow() {
   cmux.timer.every(15000, () => tick(Date.now()))
   const countdown = () => {
     const minutes = Math.ceil((new Date(2027,0,1).getTime()-now())/60000)
-    if (minutes <= 0) return "С Новым годом!"
+    if (minutes <= 0) return "Happy New Year!"
     const pad = n => String(n).padStart(2,"0")
-    return Math.floor(minutes/1440)+" д "+pad(Math.floor(minutes/60)%24)+":"+pad(minutes%60)
+    return Math.floor(minutes/1440)+"d "+pad(Math.floor(minutes/60)%24)+":"+pad(minutes%60)
   }
   const rows = [
     "*","***","*",

@@ -1,29 +1,38 @@
 # cmux-kit
 
-Оформление и расширения для cmux NEXT на macOS.
+A dark theme, chat styles, and a project sidebar for cmux NEXT on macOS.
 
-- `themes/` — GitHub Dark Halftone на базе GitHub Dark Default. Активный фон — `github-asymmetric.png`. Остальные PNG — варианты.
-- `agent-pane/` — CSS чата и блоков кода.
-- `sidebar/` — расширение `local/customize` с рабочими пространствами, проектами и недавними чатами.
-- `monitor/` — загрузка CPU, использование памяти и синхронизация фокуса. Скрипт рассчитан на cmux NIGHTLY в /Applications.
+| Directory | Contents |
+| --- | --- |
+| `themes/` | GitHub Dark Halftone, based on GitHub Dark Default. The theme uses `github-asymmetric.png` by default. The other PNGs are alternate backgrounds. |
+| `agent-pane/` | CSS for chat messages and Markdown code blocks. |
+| `sidebar/` | The `local/customize` extension, which lists workspaces, groups chats by project, and shows recent chats. |
+| `monitor/` | CPU and memory usage, window focus tracking, and a launchd template. |
 
-## Работа с установленным cmux
+## Install or update
 
-Для установки нужен системный Python 3. Из корня проекта выполните
+The installer requires `/usr/bin/python3`. The monitor expects cmux NIGHTLY in `/Applications`.
+
+From the repository root, check which files will change.
 
 ```sh
 ./scripts/install.sh --check
+```
+
+The check exits with status 1 if any files differ or are missing. Save any local edits you want to keep before installing. The installer replaces matching files under `~/.config/cmux-next/themes`, `agent-pane`, and `customize`. It leaves unrelated files, app settings, and launchd services untouched.
+
+To pin a project by folder name, put the name on a single line in `.local/pinned-project` before installing. Git ignores this file.
+
+```sh
 ./scripts/install.sh
 ./scripts/install.sh --check
 ```
 
-Проверка выводит отличающиеся пути и возвращает код 1 при расхождениях. Перед установкой сохраните нужные локальные изменения. Установка заменяет одноимённые файлы в `~/.config/cmux-next/{themes,agent-pane,customize}`. Другие файлы остаются на месте. Автосинхронизации нет.
+Run the installer again after editing the source files. Changes do not sync automatically.
 
-Чтобы дополнительно закрепить проект по имени папки, запишите имя одной строкой в `.local/pinned-project` до установки. Эта папка исключена из Git.
+## Set up a new Mac
 
-## На новом Mac
-
-После копирования выберите тему и сайдбар в совместимой версии cmux NEXT
+After installing the files, select the theme and sidebar in a compatible build of cmux NEXT.
 
 ```sh
 cmux settings set appearance.themeFile github-halftone
@@ -32,10 +41,8 @@ cmux settings validate
 cmux settings reload-configuration
 ```
 
-Установщик оставляет настройки приложения и службы launchd без изменений. Для запуска монитора вручную в отдельном терминале выполните
+If launchd already runs the monitor, skip this step. Otherwise, start it in a separate terminal.
 
 ```sh
 /usr/bin/python3 -B ~/.config/cmux-next/customize/monitor.py
 ```
-
-Если монитор уже запущен через launchd, второй экземпляр не нужен.
