@@ -117,10 +117,13 @@ function renderProjects(){
       if(limit&&items.length>limit)out.push({id:"more-"+key,more:true,key,limit,indent})
     }
     header("Projects")
+    let firstProject=true
     if(!collapsed().Projects)for(const pinned of [true,false]){
       for(const group of folders.values()){
         const {key,name,items}=group
         if((pins()[key]??group.pinned)!==pinned)continue
+        if(!firstProject)out.push({id:"gap-"+key,projectGap:true})
+        firstProject=false
         out.push({id:(group.space?"new-"+group.space:"folder-")+key,key,pinned,space:group.space,folder:true,title:name,limit:limits()[key]??5})
         add(items,key,true)
       }
@@ -140,6 +143,7 @@ function renderProjects(){
     ForEach({items:model,key:r=>r.renderKey,spacing:0},item=>{
       const r=item()
       const show=n=>resize({...limits(),[r.key]:n})
+      if(r.projectGap)return Spacer().frame({height:4})
       if(r.section){
         const closed=()=>!!collapsed()[r.title]
         const toggle=()=>fold({...collapsed(),[r.title]:!closed()})
