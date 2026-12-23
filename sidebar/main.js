@@ -34,10 +34,14 @@ function renderProjects(){
     const target=pending()
     const actual=windowFocus()
     if(!target||!actual||actual===target.before)return
-    if(target.chat?actual.chat===target.chat:actual.space===target.space)setPending(null)
+    setPending(null)
   })
   // Selection changes frequently and should not trigger chat regrouping.
   const selection=computed(()=>pending()||windowFocus())
+  const focusedChat=computed(()=>{
+    const id=selection()?.chat
+    return id?(chats.value()||[]).find(c=>c.id===id):null
+  })
   function openTarget(r){
     if(r.chat){
       const action=r.space?"agent.openSessionTab":"agent.openSessionWorkspace"
@@ -153,7 +157,7 @@ function renderProjects(){
     const workspaces=all.filter(w=>w.extra?.kind!=="home")
     header("Workspaces")
     if(!collapsed().Workspaces)for(const [index,w] of workspaces.entries()){
-      out.push({id:"space-"+w.id,space:w.id,number:index+1,title:w.name})
+      out.push({id:"space-"+w.id,space:w.id,number:index+1,title:w.name,auto:w.extra?.name_source==="auto"})
     }
     function header(title){out.push({id:title,title,section:true})}
     function add(items,key,indent){
@@ -181,6 +185,13 @@ function renderProjects(){
     const next=JSON.stringify(out.map(r=>r.id))
     if(order!==next){order=next;revision++}
     return out.map(r=>({...r,renderKey:revision+"-"+r.id}))
+  })
+  // Fall back to the workspace for non-chat tabs and hidden chat rows.
+  const selectedId=computed(()=>{
+    const focus=selection()
+    if(!focus)return null
+    const chat=focus.chat&&model().find(r=>r.chat===focus.chat)
+    return chat?chat.id:"space-"+focus.space
   })
   // Let the host animate one label per working chat, with no JS frame timers.
   const shimmer={effect:"shimmer",period:2}
@@ -234,14 +245,15 @@ function renderProjects(){
           ]))
       }
       if(r.number)return hitRow(ZStack([
-        Row({title:" ",selected:()=>selection()?.space===r.space}),
+        Row({title:" ",selected:()=>selectedId()===r.id}),
         HStack({spacing:6},[
           Text(()=>item().number+".").font("body").monospaced().color("#9198A1").lineLimit(1),
-          Text(()=>item().title).font("body").lineLimit(1).truncation("tail"),
+          Text(()=>item().auto&&selection()?.space===r.space
+            ?focusedChat()?.title||item().title:item().title).font("body").lineLimit(1).truncation("tail"),
           Spacer()
         ]).frame({maxWidth:"infinity",alignment:"leading"}).paddingHorizontal(8)
       ]).onTap(()=>activate(item())))
-      const selected=r.chat?()=>selection()?.chat===r.chat:()=>!r.folder&&selection()?.space===r.space
+      const selected=()=>selectedId()===r.id
       const row=Row({title:r.chat?" ":()=>indent+item().title,symbol:r.folder?"folder":null,selected})
       if(r.chat)return hitRow(ZStack([
         row.padding(()=>({trailing:item().unread?16:0})),
