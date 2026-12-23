@@ -1,0 +1,8 @@
+{
+ "manifestVersion":2,"id":"local/customize","name":"Mac Monitor","version":"1.0.0",
+ "engines":{"cmux":"^2.0"},"runtime":{"main":"main.js"},
+ "description":"Local CPU and RAM usage.",
+ "scopes":{"actions:run":"Открывать выбранные чаты из истории и выбирать папку кнопкой + в Projects.","terminal:read":"Определить папку нового воркспейса для списка проектов.","workspace:read":"Показать открытые рабочие пространства.","chat:read":"Разложить чаты по проектам.","workspace:write":"Переключать воркспейсы и вкладки чатов по нажатию."},
+ "implements":{"cmux.sidebar/1":{"export":"renderProjects","title":"Projects","symbol":"folder"},"cmux.section/1":{"export":"renderSection","title":"Mac","symbol":"cpu","options":{"defaultRegion":"bottom","showsTitle":false,"maxRows":4}}},
+ "catalog":"catalog.json","cli":{"name":"macmeters"},"files":["main.js","catalog.json"]
+}

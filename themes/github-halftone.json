@@ -1,0 +1,27 @@
+{
+  "name": "GitHub Dark Halftone",
+  "appearance.mode": "dark",
+  "appearance.theme": "GitHub Dark Default",
+  "appearance.accent": "theme",
+  "appearance.selection": "accent",
+  "appearance.highlightColor": "#B1BAC455",
+  "appearance.background": "file:github-asymmetric.png",
+  "appearance.backgroundOpacity": 0.94,
+  "appearance.wallpaperTint": false,
+  "appearance.surfaces.sidebar.opacity": 0.94,
+  "appearance.surfaces.tabBar.color": "#0D1117",
+  "appearance.surfaces.tabBar.opacity": 1,
+  "appearance.surfaces.splitDivider.color": "#3D444D",
+  "appearance.surfaces.splitDivider.opacity": 1,
+  "colors": {
+    "background": "#0D1117",
+    "foreground": "#F0F6FC",
+    "accent": "#B1BAC4",
+    "cursor": "#B1BAC4",
+    "0": "#212830",
+    "8": "#9198A1"
+  },
+  "appearance.surfaces.agentPane.opacity": 0.32,
+  "appearance.chromeStyle": "flat",
+  "appearance.metrics.dividerThickness": 0
+}
