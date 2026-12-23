@@ -169,7 +169,12 @@ function renderProjects(){
         .onTap(()=>show(item().limit?0:5))
         .contextMenu(()=>[Button(item().pinned?"Unpin":"Pin",()=>pin({...pins(),[r.key]:!item().pinned}))]))
       const selected=r.chat?()=>selection()?.chat===r.chat:()=>!r.folder&&selection()?.space===r.space
-      const row=Row({title:()=>indent+item().title,symbol:r.folder?"folder":null,selected,unread:()=>!!item().unread})
+      const row=Row({title:()=>indent+item().title,symbol:r.folder?"folder":null,selected})
+      if(r.chat)return hitRow(ZStack([
+        row.padding(()=>({trailing:item().unread?16:0})),
+        Circle().fill("#388BFD").frame({width:8,height:8})
+          .position({unit:"fraction",x:1,y:.5}).offset({x:-12}).opacity(()=>item().unread?1:0)
+      ]).onTap(()=>activate(item())))
       return hitRow(row.onTap(()=>activate(item())))
     })
   ])
