@@ -1,5 +1,17 @@
 const [windowFocus,setWindowFocus]=signal(null)
+function chatPreview(r,now){
+  const minutes=Math.max(0,Math.floor((now-r.updated)/60000))
+  const age=!r.updated?"":minutes<1?"now":minutes<60?minutes+"m":
+    minutes<1440?Math.floor(minutes/60)+"h":Math.floor(minutes/1440)+"d"
+  const title=r.title.trim()
+  const snippet=(r.preview||"").replace(/\s+/g," ").trim()
+  const heading=age?title+"   ·   "+age:title
+  const location=[r.project,r.host||"Local"].filter(Boolean).join("   ·   ")
+  return [heading,snippet!==title?snippet:"",location].filter(Boolean).join("\n\n")
+}
 function renderProjects(){
+  const [now,tick]=signal(Date.now())
+  cmux.timer.every(60000,()=>tick(Date.now()))
   const chats=cmux.watch("chat.list")
   const spaces=cmux.watch("workspace.list")
   const [limits,resize]=signal({})
@@ -88,12 +100,15 @@ function renderProjects(){
     for(const c of list){
       if(c.harness==="chief")continue
       const w=ws.get(c.workspace)
-      const item={id:"chat-"+c.id,chat:c.id,space:w?.id,host:c.machine,title:c.title||w?.name||c.harness||"Chat",
+      const item={id:"chat-"+c.id,chat:c.id,space:w?.id,host:c.machine,
+        preview:c.preview,updated:c.updated_ms,project:c.project,
+        title:c.title||w?.name||c.harness||"Chat",
         unread:c.unread,active:!!w}
       const path=c.cwd||""
       if(!path||/\/agent-home\/|\/new-chat-\d+$/.test(path)){recent.push(item);continue}
       const key=(c.machine||"")+"|"+path
       const name=path.split("/").filter(Boolean).pop()||c.project||path
+      item.project=name
       if(!folders.has(key))folders.set(key,{key,path,name,items:[],pinned:name===null/* local pin */})
       const group=folders.get(key)
       if(c.pinned||w?.pinned) group.pinned=true
@@ -174,7 +189,7 @@ function renderProjects(){
         row.padding(()=>({trailing:item().unread?16:0})),
         Circle().fill("#388BFD").frame({width:8,height:8})
           .position({unit:"fraction",x:1,y:.5}).offset({x:-12}).opacity(()=>item().unread?1:0)
-      ]).onTap(()=>activate(item())))
+      ]).help(()=>chatPreview(item(),now())).onTap(()=>activate(item())))
       return hitRow(row.onTap(()=>activate(item())))
     })
   ])
