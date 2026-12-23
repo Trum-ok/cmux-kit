@@ -6,3 +6,9 @@
 - Run `./scripts/install.sh --check` again after installation.
 - When the user agrees to apply changes, apply them and commit the corresponding repository changes in the same task. Leave unrelated changes out of the commit.
 - Keep personal paths, account settings, profiles, and chat history out of Git.
+
+## Agent worktrees
+
+- Before editing, create a separate Git worktree and a dedicated branch for your task. Each agent must work in its own worktree. Keep the primary checkout available for integration.
+- After merging, the agent performing the merge must verify that the target branch contains the task changes, then remove the task worktree with `git worktree remove` and delete its local branch with `git branch -d`.
+- If the worktree has uncommitted or untracked files, the merge is uncertain, or cleanup fails, preserve the remaining work and report what needs attention. Never force cleanup or remove another agent's active worktree.
