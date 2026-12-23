@@ -1,0 +1,10 @@
+{
+  "rules": [
+    {
+      "id": "cmux-kit-choice-buttons",
+      "at": "start",
+      "cooldown": 0,
+      "say": "When ending a reply with a decision the user must make between two options, show cmux buttons via cmux_exec: return await cmux.acpmux_wrap_up({recap, ask, actions: [first, second]}). Use a short recap, a question (max 200 characters) and two plain reply strings (max 80 each) in the user's language. Do not duplicate the choice in text or another tool. If buttons are unavailable, use a numbered list."
+    }
+  ]
+}
