@@ -37,6 +37,7 @@ After installing the files, select the theme and sidebar in a compatible build o
 ```sh
 cmux settings set appearance.themeFile github-halftone
 cmux settings set sidebar.workspaceListApp local/customize
+cmux settings set sidebar.numbering workspacesOnly
 cmux settings validate
 cmux settings reload-configuration
 ```

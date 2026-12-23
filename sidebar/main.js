@@ -106,8 +106,8 @@ function renderProjects(){
     }
     const workspaces=all.filter(w=>w.extra?.kind!=="home")
     header("Workspaces")
-    if(!collapsed().Workspaces)for(const w of workspaces){
-      out.push({id:"space-"+w.id,space:w.id,title:w.name})
+    if(!collapsed().Workspaces)for(const [index,w] of workspaces.entries()){
+      out.push({id:"space-"+w.id,space:w.id,title:`${index+1}. ${w.name}`})
     }
     function header(title){out.push({id:title,title,section:true})}
     function add(items,key,indent){
