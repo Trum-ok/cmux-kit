@@ -180,69 +180,17 @@ function renderProjects(){
     // After a reorder, AppKit still tests overlapping regions in their previous order.
     const next=JSON.stringify(out.map(r=>r.id))
     if(order!==next){order=next;revision++}
-    // Rebuild text only for layout changes. Working state affects opacity alone.
-    return out.map(r=>{
-      const layout=r.chat?JSON.stringify([r.title,r.indent,!!r.unread]):""
-      return {...r,renderKey:revision+"-"+r.id+layout}
-    })
+    return out.map(r=>({...r,renderKey:revision+"-"+r.id}))
   })
-  // Only update a glyph when its fade starts or reverses. The host interpolates
-  // opacity between those events, independently of the sidebar's refresh rate.
-  const cycleMs=2000, steps=20, fadeSteps=3, maxPrefix=25
-  const stepMs=cycleMs/steps
-  const [phase,advance]=signal(-1)
-  const animating=computed(()=>model().some(r=>r.working))
-  effect(()=>{
-    if(!animating())return
-    const timers=[]
-    let next=0
-    advance(-1)
-    // A late callback must not skip over the next letter.
-    const trigger=()=>{
-      advance(next)
-      next=(next+1)%steps
-    }
-    for(let i=0;i<steps/2;i++){
-      timers[i]=cmux.timer.after(1000+i*stepMs,()=>{
-        trigger()
-        timers[i]=cmux.timer.every(cycleMs/2,trigger)
-      })
-    }
-    onCleanup(()=>timers.forEach(id=>cmux.timer.clear(id)))
-  })
-  const segmenter=typeof Intl!=="undefined"&&Intl.Segmenter
-    ?new Intl.Segmenter(undefined,{granularity:"grapheme"}):null
+  // Let the host animate one label per working chat, with no JS frame timers.
+  const shimmer={effect:"shimmer",period:2}
   function chatTitle(item,indent){
-    const name=item().title
-    const working=computed(()=>!!item().working)
-    const letters=segmenter?Array.from(segmenter.segment(name),part=>part.segment):Array.from(name)
-    // Reserve the end for a native label with an ellipsis.
-    const split=maxPrefix-(indent?4:0)-(item().unread?2:0)
-    const parts=letters.slice(0,split)
-    if(letters.length>split)parts.push(letters.slice(split).join(""))
-    const count=parts.filter(part=>part.trim()).length
-    let index=0
-    // A fade overlaps its neighbors, reaching full brightness as it starts to recede.
-    function glyph(text){
-      if(!text.trim())return Text("\u00a0").font("body").lineLimit(1)
-      const i=index++
-      const position=i*(steps-2*fadeSteps)/Math.max(1,count-1)
-      const enter=Math.floor(position)
-      const motion={duration:(fadeSteps-0.5+position-enter)*stepMs/1000,curve:"easeInOut"}
-      const lit=computed(()=>phase()>=enter&&phase()<enter+fadeSteps)
-      return Text(text).font("body").lineLimit(1)
-        .opacity(()=>!working()||lit()?1:0.45).animation(motion)
-    }
-    // Each native Text node adds about four points between adjacent glyphs.
-    const run=HStack({spacing:-3.9},parts.slice(0,split).map(glyph))
-      .fixedSize("horizontal").layoutPriority(1)
-    const line=HStack({spacing:-4},[
-      indent?Text(indent).font("body").fixedSize("horizontal"):null,
-      run,
-      parts.length>split?glyph(parts[split]).truncation("tail"):null,
+    return HStack({spacing:0},[
+      Text(()=>indent+item().title).font("body").lineLimit(1).truncation("tail")
+        .loop(()=>item().working?shimmer:null),
       Spacer()
-    ]).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).clipped()
-    return VStack({spacing:0},[line]).padding({leading:8,trailing:item().unread?24:8})
+    ]).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"})
+      .padding(()=>({leading:8,trailing:item().unread?24:8}))
   }
   // Nesting the element at (0, 0) keeps cmux from applying the row offset twice during hit testing.
   const hitRow=view=>VStack({spacing:0},[view])
@@ -336,6 +284,7 @@ function winterRow() {
   ]).paddingHorizontal(8).frame({maxWidth:"infinity",height:40})
     .onTap(()=>change((mode()+1)%3))
 }
+const chartIntervals = 12
 const [sample,update] = signal(null)
 function report({usage}) {
   if(usage.startsWith("[")){
@@ -350,7 +299,7 @@ function report({usage}) {
   if (![cpu,ram].every(v => Number.isFinite(v) && v>=0 && v<=100)) throw Error("Invalid usage")
   const at = Date.now()
   const previous = sample()
-  const history = previous && at-previous.at < 11000 ? previous.history.slice(-12) : []
+  const history = previous && at-previous.at < 11000 ? previous.history.slice(-chartIntervals) : []
   history.push({cpu,ram})
   update({cpu,ram,at,history})
   return {ok:true}
@@ -362,40 +311,23 @@ function renderSection() {
   })
   function chart(key) {
     const motion = {duration:0.7, curve:'easeInOut'}
-    const step = 2.5
+    const step = 150 / chartIntervals
     const tone = cmux.theme.accent
     const points = computed(() => {
       const values = (sample()?.history || []).map(row=>row[key])
       const lo = Math.min(...values), hi = Math.max(...values)
       const scale = Math.max(key === "cpu" ? 35 : 12,hi-lo)
-      const y = values.map(v=>7*(lo+hi-2*v)/scale)
-      if(y.length < 2) return y
-      // Monotone cubic interpolation keeps every reading and prevents overshoot.
-      const slope = y.map((v,i)=>{
-        if(i===0) return y[1]-v
-        if(i===y.length-1) return v-y[i-1]
-        const a=v-y[i-1], b=y[i+1]-v
-        return a*b>0 ? 2*a*b/(a+b) : 0
-      })
-      const path = [y[0]]
-      for(let i=0;i<y.length-1;i++) {
-        for(const t of [.2,.4,.6,.8]) {
-          const u=1-t
-          path.push(y[i]+(y[i+1]-y[i])*t*t*(3-2*t)
-            +t*u*(u*slope[i]-t*slope[i+1]))
-        }
-        path.push(y[i+1])
-      }
-      return path
+      // Connect the actual samples directly, one native segment per interval.
+      return values.map(v=>7*(lo+hi-2*v)/scale)
     })
     const parts = [Rectangle().frame({maxWidth:"infinity",height:1}).fill(cmux.theme.separator).opacity(.35)]
-    for(let i=0;i<60;i++) {
-      const end = () => points().length-60+i
+    for(let i=0;i<chartIntervals;i++) {
+      const end = () => points().length-chartIntervals+i
       const dy = () => end()>0 ? points()[end()]-points()[end()-1] : 0
       parts.push(ZStack([Capsule().fill(tone)
         .frame(()=>({width:Math.hypot(step,dy())+1.35,height:1.5}))
         .rotation(()=>Math.atan2(dy(),step)*180/Math.PI).animation(motion)])
-        .position({unit:"fraction",x:(i+.5)/60,y:.5})
+        .position({unit:"fraction",x:(i+.5)/chartIntervals,y:.5})
         .offset(()=>({y:end()>0 ? points()[end()]-dy()/2 : 0}))
         .opacity(()=>end()>0 ? 1 : 0).animation(motion))
     }

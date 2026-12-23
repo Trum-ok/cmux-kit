@@ -4,7 +4,7 @@ import Foundation
 private let cmux = "/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux"
 private let host = mach_host_self()
 private let decoder = JSONDecoder()
-private enum Failure: Error { case statistics, command, socket, response }
+private enum Failure: Error { case statistics, command, socket, response, sidebarPaused }
 
 private func ticks() throws -> [UInt32] {
     var cpu = host_cpu_load_info_data_t()
@@ -40,20 +40,31 @@ private func reading(_ previous: inout [UInt32]) throws -> String {
     return "\(Int(cpu.rounded(.toNearestOrEven))),\(Int(min(100, max(0, ram)).rounded(.toNearestOrEven)))"
 }
 
-private func run(_ executable: String, _ arguments: [String], timeout: Int) throws -> Data {
+private func run(_ executable: String, _ arguments: [String], timeout: Int,
+                 checkSidebar: Bool = false) throws -> Data {
     let task = Process()
     let pipe = Pipe()
     task.executableURL = URL(fileURLWithPath: executable)
     task.arguments = arguments
     task.standardOutput = pipe
-    task.standardError = FileHandle.nullDevice
+    if checkSidebar {
+        task.standardError = pipe
+    } else {
+        task.standardError = FileHandle.nullDevice
+    }
     try task.run()
     DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .seconds(timeout)) { [weak task] in
         if let task, task.isRunning { task.terminate() }
     }
     let output = try pipe.fileHandleForReading.readToEnd() ?? Data()
     task.waitUntilExit()
-    guard task.terminationStatus == 0 else { throw Failure.command }
+    guard task.terminationStatus == 0 else {
+        if checkSidebar && String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            == "cmux: apps.host: Paused: this app used too much time" {
+            throw Failure.sidebarPaused
+        }
+        throw Failure.command
+    }
     return output
 }
 
@@ -155,7 +166,24 @@ private func publish(_ usage: String?, _ focus: Selection, _ repos: [String: Str
         }
         return
     }
-    _ = try run(cmux, ["macmeters", "sample", String(decoding: data, as: UTF8.self), "--json"], timeout: 4)
+    _ = try run(cmux, ["macmeters", "sample", String(decoding: data, as: UTF8.self), "--json"],
+                timeout: 4, checkSidebar: true)
+}
+
+// Persist the cooldown across socket reconnects, including failed reload attempts.
+private struct SidebarRecovery {
+    private var nextAttempt = 0.0
+
+    mutating func recover(now: TimeInterval) {
+        guard now >= nextAttempt else { return }
+        nextAttempt = now + 300
+        do {
+            _ = try run(cmux, ["ext", "reload", "local/customize", "--json"], timeout: 8)
+            NSLog("Reloaded local/customize after a sidebar time limit")
+        } catch {
+            NSLog("Could not reload local/customize after a sidebar time limit")
+        }
+    }
 }
 
 // The installer replaces the executable atomically. Re-exec the new inode
@@ -224,9 +252,14 @@ sleep(1)
 if arguments == ["--once"] {
     print(try reading(&cpu))
 } else {
+    var recovery = SidebarRecovery()
     while true {
         installation?.check()
         do { try monitor(&cpu, dryRun: arguments == ["--dry-run"]) }
+        catch Failure.sidebarPaused {
+            if installation != nil { recovery.recover(now: ProcessInfo.processInfo.systemUptime) }
+            sleep(3)
+        }
         catch { sleep(3) }
     }
 }
