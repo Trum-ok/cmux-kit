@@ -9,6 +9,13 @@ function chatPreview(r,now){
   const location=[r.project,r.host||"Local"].filter(Boolean).join("   ·   ")
   return [heading,snippet!==title?snippet:"",location].filter(Boolean).join("\n\n")
 }
+const [repositories,setRepositories]=signal({})
+function projectPreview(r){
+  const path=r.host?r.host+":"+r.path:r.path.replace(/^\/Users\/[^/]+(?=\/|$)/,"~")
+  const repo=!r.host&&repositories()[r.path]
+  const count=r.count+" "+(r.count===1?"chat":"chats")
+  return [r.title+(r.pinned?"   ·   Pinned":""),count,"",...(repo?[repo]:[]),path].join("\n")
+}
 function renderProjects(){
   const [now,tick]=signal(Date.now())
   cmux.timer.every(60000,()=>tick(Date.now()))
@@ -109,7 +116,7 @@ function renderProjects(){
       const key=(c.machine||"")+"|"+path
       const name=path.split("/").filter(Boolean).pop()||c.project||path
       item.project=name
-      if(!folders.has(key))folders.set(key,{key,path,name,items:[],pinned:name===null/* local pin */})
+      if(!folders.has(key))folders.set(key,{key,path,name,host:c.machine,items:[],pinned:name===null/* local pin */})
       const group=folders.get(key)
       if(c.pinned||w?.pinned) group.pinned=true
       group.items.push(item)
@@ -139,7 +146,8 @@ function renderProjects(){
         if((pins()[key]??group.pinned)!==pinned)continue
         if(!firstProject)out.push({id:"gap-"+key,projectGap:true})
         firstProject=false
-        out.push({id:(group.space?"new-"+group.space:"folder-")+key,key,pinned,space:group.space,folder:true,title:name,limit:limits()[key]??5})
+        out.push({id:(group.space?"new-"+group.space:"folder-")+key,key,pinned,space:group.space,
+          folder:true,title:name,path:group.path,host:group.host,count:items.length,limit:limits()[key]??5})
         add(items,key,true)
       }
     }
@@ -180,9 +188,17 @@ function renderProjects(){
       }
       const indent=r.indent?"\u200b\u2003\u2060\u2003\u2060\u2003":""
       if(r.more)return hitRow(Row({title:indent+"Show more",symbol:r.indent?null:"ellipsis"}).opacity(0.58).onTap(()=>show(item().limit+5)))
-      if(r.folder&&!item().space)return hitRow(Row({title:()=>item().title,symbol:()=>item().limit?"folder.fill":"folder"})
-        .onTap(()=>show(item().limit?0:5))
-        .contextMenu(()=>[Button(item().pinned?"Unpin":"Pin",()=>pin({...pins(),[r.key]:!item().pinned}))]))
+      if(r.folder){
+        const toggle=()=>item().space?activate(item()):show(item().limit?0:5)
+        return hitRow(Row({title:()=>item().title,
+          symbol:()=>!item().space&&item().limit?"folder.fill":"folder"})
+          .help(()=>projectPreview(item())).onTap(toggle)
+          .contextMenu(()=>[
+            Button(item().pinned?"Unpin":"Pin",()=>pin({...pins(),[r.key]:!item().pinned})),
+            ...(item().count>5?[Button(item().limit>=item().count?"Show first 5 chats":"Show all chats",
+              ()=>show(item().limit>=item().count?5:item().count))]:[])
+          ]))
+      }
       const selected=r.chat?()=>selection()?.chat===r.chat:()=>!r.folder&&selection()?.space===r.space
       const row=Row({title:()=>indent+item().title,symbol:r.folder?"folder":null,selected})
       if(r.chat)return hitRow(ZStack([
@@ -228,7 +244,8 @@ function winterRow() {
 const [sample,update] = signal(null)
 function report({usage}) {
   if(usage.startsWith("[")){
-    const [reading,space,chat]=JSON.parse(usage)
+    const [reading,space,chat,repos]=JSON.parse(usage)
+    if(repos)setRepositories(repos)
     const prev=windowFocus()
     if(prev?.space!==space||prev?.chat!==chat)setWindowFocus({space,chat})
     if(!reading)return {ok:true}
