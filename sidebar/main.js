@@ -16,6 +16,11 @@ function projectPreview(r){
   const count=r.count+" "+(r.count===1?"chat":"chats")
   return [r.title+(r.pinned?"   ·   Pinned":""),count,"",...(repo?[repo]:[]),path].join("\n")
 }
+let accessProjects
+function projectCard(args){
+  if(!accessProjects)throw Error("Sidebar unavailable")
+  return accessProjects(args)
+}
 function renderProjects(){
   const [now,tick]=signal(Date.now())
   cmux.timer.every(60000,()=>tick(Date.now()))
@@ -66,6 +71,25 @@ function renderProjects(){
     }
   }
   const [pins,pin]=signal({})
+  const [native,setNative]=signal(false)
+  let until=0
+  accessProjects=({key,action})=>{
+    const rows=model().filter(r=>r.folder)
+    if(action==="show" || action==="hide"){
+      until=action==="show"?Date.now()+12000:0
+      setNative(!!until)
+      if(until)cmux.timer.after(12500,()=>{if(Date.now()>=until)setNative(false)})
+    }else if(action){
+      const r=rows.find(r=>r.key===key)
+      if(!r)throw Error("Project unavailable")
+      if(action==="pin"||action==="unpin")pin({...pins(),[key]:action==="pin"})
+      else if(action==="all"||action==="five")resize({...limits(),[key]:action==="all"?r.count:5})
+    }
+    return {projects:JSON.stringify(model().filter(r=>r.folder).map(r=>({
+      key:r.key,name:r.title,count:r.count,pinned:r.pinned,limit:r.limit,
+      path:r.host?r.host+":"+r.path:r.path,repo:r.host?"":repositories()[r.path]||""
+    })))}
+  }
   const [added,setAdded]=signal([])
   async function chooseProject(){
     try{await cmux.actions.run("openFolder",{})}
@@ -192,7 +216,7 @@ function renderProjects(){
         const toggle=()=>item().space?activate(item()):show(item().limit?0:5)
         return hitRow(Row({title:()=>item().title,
           symbol:()=>!item().space&&item().limit?"folder.fill":"folder"})
-          .help(()=>projectPreview(item())).onTap(toggle)
+          .help(()=>native()?"":projectPreview(item())).onTap(toggle)
           .contextMenu(()=>[
             Button(item().pinned?"Unpin":"Pin",()=>pin({...pins(),[r.key]:!item().pinned})),
             ...(item().count>5?[Button(item().limit>=item().count?"Show first 5 chats":"Show all chats",
@@ -328,4 +352,4 @@ function renderSection() {
   ]).frame({height:56}).clipped(false)
   return VStack({spacing:4}, [winterRow(),meters])
 }
-globalThis.__cmuxAppExports = {renderSection,report,renderProjects}
+globalThis.__cmuxAppExports = {renderSection,report,renderProjects,projectCard}
