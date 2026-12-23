@@ -36,11 +36,16 @@ function renderProjects(){
     if(!target||!actual||actual===target.before)return
     setPending(null)
   })
-  // Selection changes frequently and should not trigger chat regrouping.
+  // Only supplement chat.list when the focused session is missing.
+  const fallback=computed(()=>{
+    const focus=windowFocus()
+    if(!focus?.details||chats.value()?.some(c=>c.id===focus.chat))return null
+    return {...focus.details,workspace:focus.space}
+  })
   const selection=computed(()=>pending()||windowFocus())
   const focusedChat=computed(()=>{
     const id=selection()?.chat
-    return id?(chats.value()||[]).find(c=>c.id===id):null
+    return id?((chats.value()||[]).find(c=>c.id===id)||fallback()):null
   })
   function openTarget(r){
     if(r.chat){
@@ -124,13 +129,13 @@ function renderProjects(){
       if(!before.has(w.id)&&w.extra?.kind!=="home")readFolder(w.id)
     }
   })
-  let order="",revision=0
-  const model=computed(()=>{
+  const grouped=computed(()=>{
     const all=spaces.value()||[]
     const ws=new Map(all.map(w=>[w.id,w]))
     for(const w of all)if(w.extra?.key)ws.set(w.extra.key,w)
-    const folders=new Map(), recent=[], out=[]
+    const folders=new Map(), recent=[]
     const list=[...(chats.value()||[])].sort((a,b)=>Number(b.updated_ms||0)-Number(a.updated_ms||0))
+    if(fallback())list.unshift(fallback())
     for(const c of list){
       if(c.harness==="chief")continue
       const w=ws.get(c.workspace)
@@ -154,6 +159,16 @@ function renderProjects(){
       folders.set(key,{key,path,name:path.split("/").filter(Boolean).pop()||path,items:[],space:id,pinned:false})
     }
     const workspaces=all.filter(w=>w.extra?.kind!=="home")
+    for(const items of [recent,...Array.from(folders.values(),g=>g.items)]){
+      items.sort((a,b)=>Number(b.active)-Number(a.active))
+    }
+    return {workspaces,folders,recent}
+  })
+  let order="",revision=0
+  const model=computed(()=>{
+    const {workspaces,folders,recent}=grouped()
+    const out=[]
+    const chat=selection()?.chat
     header("Workspaces")
     if(!collapsed().Workspaces)for(const [index,w] of workspaces.entries()){
       out.push({id:"space-"+w.id,space:w.id,number:index+1,title:w.name,auto:w.extra?.name_source==="auto"})
@@ -161,9 +176,13 @@ function renderProjects(){
     function header(title){out.push({id:title,title,section:true})}
     function add(items,key,indent){
       const limit=limits()[key]??5
-      items.sort((a,b)=>Number(b.active)-Number(a.active))
-      for(const entry of items.slice(0,limit))out.push({...entry,indent})
-      if(limit&&items.length>limit)out.push({id:"more-"+key,more:true,key,limit,indent})
+      if(!limit)return
+      // Keep the usual rows in place and reveal only the focused chat beyond the limit.
+      const visible=items.slice(0,limit)
+      const extra=chat&&items.find((r,i)=>i>=limit&&r.chat===chat)
+      if(extra)visible.push(extra)
+      for(const entry of visible)out.push({...entry,indent})
+      if(items.length>visible.length)out.push({id:"more-"+key,more:true,key,limit,indent})
     }
     header("Projects")
     let firstProject=true
@@ -299,10 +318,11 @@ const chartIntervals = 12
 const [sample,update] = signal(null)
 function report({usage}) {
   if(usage.startsWith("[")){
-    const [reading,space,chat,repos]=JSON.parse(usage)
+    const [reading,space,chat,repos,details]=JSON.parse(usage)
     if(repos)setRepositories(repos)
     const prev=windowFocus()
-    if(prev?.space!==space||prev?.chat!==chat)setWindowFocus({space,chat})
+    if(prev?.space!==space||prev?.chat!==chat||prev?.details?.title!==details?.title||
+       prev?.details?.cwd!==details?.cwd)setWindowFocus({space,chat,details})
     if(!reading)return {ok:true}
     usage=reading
   }

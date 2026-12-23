@@ -157,8 +157,19 @@ private struct Selection: Equatable {
     }
 }
 
-private func publish(_ usage: String?, _ focus: Selection, _ repos: [String: String]?, dryRun: Bool) throws {
-    let sample: [Any] = [usage as Any, focus.workspace as Any, focus.chat as Any, repos as Any]
+// An open tab can be absent from the sidebar's chat.list feed.
+private func chatDetails(_ id: String) throws -> [String: String]? {
+    struct Match: Decodable { let sessionId: String; let title: String?; let cwd: String? }
+    struct Result: Decodable { let matches: [Match] }
+    let data = try run(cmux, ["agent", "resolve", id, "--json"], timeout: 1)
+    guard let chat = try decoder.decode(Result.self, from: data).matches.first(where: { $0.sessionId == id })
+    else { return nil }
+    return ["id": id, "title": chat.title ?? "", "cwd": chat.cwd ?? ""]
+}
+
+private func publish(_ usage: String?, _ focus: Selection, _ repos: [String: String]?,
+                     details: [String: String]?, dryRun: Bool) throws {
+    let sample: [Any] = [usage as Any, focus.workspace as Any, focus.chat as Any, repos as Any, details as Any]
     let data = try JSONSerialization.data(withJSONObject: sample)
     if dryRun {
         if let usage, let repos {
@@ -217,6 +228,7 @@ private func monitor(_ cpu: inout [UInt32], dryRun: Bool) throws {
     var previous: Data?
     var last: Selection?
     var repos = [String: String]()
+    var chats = [String: [String: String]]()
     var deadline = 0.0, refresh = 0.0
     while true {
         let now = ProcessInfo.processInfo.systemUptime
@@ -237,10 +249,14 @@ private func monitor(_ cpu: inout [UInt32], dryRun: Bool) throws {
                 deadline = now + 5
                 if now >= refresh {
                     repos = (try? repositories()) ?? repos
+                    chats.removeAll()
                     refresh = now + 60
                 }
             }
-            try publish(usage, focus, due ? repos : nil, dryRun: dryRun)
+            if let id = focus.chat, chats[id] == nil {
+                chats[id] = try? chatDetails(id)
+            }
+            try publish(usage, focus, due ? repos : nil, details: focus.chat.flatMap { chats[$0] }, dryRun: dryRun)
             last = focus
         }
         let delay = now + 0.1 - ProcessInfo.processInfo.systemUptime
