@@ -5,7 +5,7 @@ A dark theme, chat styles, and a project sidebar for cmux NEXT on macOS.
 | Directory | Contents |
 | --- | --- |
 | `themes/` | GitHub Dark Halftone, based on GitHub Dark Default. The theme uses `github-asymmetric.png` by default. The other PNGs are alternate backgrounds. |
-| `agent-pane/` | CSS for chat messages and Markdown code blocks. |
+| `agent-pane/` | Chat styles and an optional rule for two-button replies. |
 | `sidebar/` | The `local/customize` extension, which lists workspaces, groups chats by project, and shows recent chats. |
 | `monitor/` | Swift monitor for CPU, memory, window focus and Git repository names, plus a launchd template. |
 
@@ -51,6 +51,12 @@ launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/local.cmux.github
 ```
 
 If upgrading a running legacy monitor, unload the old job with `launchctl bootout "gui/$(id -u)/local.cmux.github-dark.macmeters"` before bootstrapping the new job. Verify that the sidebar updates before removing obsolete monitor files.
+
+## Optional reply buttons
+
+To request clickable answers across all local cmux chats, copy `agent-pane/turn-rules.json` to `~/.config/cmux-next/turn-rules.json`. If the destination already exists, append the `cmux-kit-choice-buttons` rule to the existing rules array. Place more specific start rules first because cmux uses the first matching rule per boundary. The theme installer leaves this file alone.
+
+From the next prompt, the rule asks agents to use `acpmux_wrap_up` for a choice between two options at the end of a reply. Each button sends a text reply. Agents without access to the tool can use a numbered list. To disable this behavior, remove the rule by ID.
 
 ## Check the monitor
 
