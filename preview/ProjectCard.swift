@@ -141,14 +141,22 @@ final class Preview {
     let panel = NSPanel(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
     let worker = DispatchQueue(label:"project-card")
     var row: CGRect?
-    var last = CGPoint.zero
+    var last: CGPoint?
     var next = Date()
     var leave: Date?
     var busy = false
     var timer: Timer?
     var simulatedPoint: CGPoint?
     var point: CGPoint { simulatedPoint ?? NSEvent.mouseLocation }
-    var scrolled = false
+    // Keep only the current window's project rows, never the full tree.
+    struct Snapshot {
+        let id: CGWindowID
+        let frame: CGRect
+        let rows: [Anchor]
+        let models: [Project]
+        let started: TimeInterval
+    }
+    var cache: Snapshot?
 
     init() {
         panel.level = .popUpMenu
@@ -168,6 +176,7 @@ final class Preview {
         let y = min(safe.maxY-height,max(safe.minY,anchor.midY+21-height))
         let view = Card(project:project) { [weak self] action in
             guard let self else {return}
+            self.cache = nil
             self.close()
             self.worker.async { _ = projects(action,key:project.key) }
         }
@@ -182,61 +191,84 @@ final class Preview {
         panel.orderOut(nil)
         row = nil
         leave = nil
-        next = Date().addingTimeInterval(0.35)
+        next = .distantFuture
     }
 
     func tick() {
         let p = point, now = Date()
-        let scrolling = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .scrollWheel) < 0.16
-        if scrolling && !scrolled {
-            if row != nil { close() }
-            next = now.addingTimeInterval(0.35)
-        }
-        scrolled = scrolling
-        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundle,
-              NSEvent.pressedMouseButtons == 0 || panel.frame.contains(p) else {
-            if row != nil { close() }
+        let scrolling = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .scrollWheel) < 0.12
+        let pressed = NSEvent.pressedMouseButtons != 0
+        if scrolling || pressed {
+            cache = nil
+            if scrolling || !panel.frame.contains(p) {
+                if row != nil { close() }
+                next = .distantFuture
+                last = nil
+            }
             return
         }
         if let row {
-            if panel.frame.insetBy(dx:-3,dy:-3).contains(p) { leave = nil; return }
-            if !row.contains(p) {
-                if leave == nil { leave = now }
-                if now.timeIntervalSince(leave!) > 0.16 { close() }
+            guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundle else {
+                close()
                 return
             }
-            leave = nil
-        } else if abs(p.x-last.x)+abs(p.y-last.y) > 4 {
+            if panel.frame.insetBy(dx:-3,dy:-3).contains(p) || row.contains(p) {
+                leave = nil
+                return
+            }
+            if leave == nil { leave = now }
+            guard now.timeIntervalSince(leave!) >= 0.12 else { return }
+            close()
+        }
+        if last.map({ abs(p.x-$0.x)+abs(p.y-$0.y) > 4 }) ?? true {
             last = p
-            next = now.addingTimeInterval(0.24)
+            next = now.addingTimeInterval(0.075)
             return
         }
-        guard !busy, now >= next else {return}
-        next = row == nil ? .distantFuture : now.addingTimeInterval(4)
-        guard let (id,f) = windowAt(p),p.x-f.minX < 480 else {
-            if row != nil { close() }
+        guard !busy, now >= next else { return }
+        next = .distantFuture
+        guard let (id,f) = windowAt(p), p.x-f.minX < 480 else { return }
+        if let cache, cache.id == id, cache.frame == f,
+           ProcessInfo.processInfo.systemUptime - cache.started < 30, unchanged(since:cache.started) {
+            // A miss also counts: hovering a chat must not re-read the UI tree.
+            present(cache, at:p)
             return
         }
+
         busy = true
+        let started = ProcessInfo.processInfo.systemUptime
         worker.async {
             let rows = anchors(id,f)
-            let hit = rows.first(where:{$0.frame.contains(p)})
-            let matches = hit == nil ? [] : projects("show").filter{$0.name == hit?.name}
+            let models = rows.isEmpty ? [] : projects("show")
             DispatchQueue.main.async {
                 self.busy = false
-                guard let hit, matches.count == 1,hit.frame.contains(self.point),
-                      windowAt(self.point)?.0 == id else {
-                    if self.row != nil { self.close() }
-                    return
+                guard !models.isEmpty, self.unchanged(since:started),
+                      let (current,frame) = windowAt(self.point),current == id,frame == f else { return }
+                let snapshot = Snapshot(id:id,frame:f,rows:rows,models:models,started:started)
+                self.cache = snapshot
+                if self.next == .distantFuture && self.last != nil && abs(p.x-self.point.x)+abs(p.y-self.point.y) <= 4 {
+                    self.present(snapshot,at:self.point)
                 }
-                self.next = Date().addingTimeInterval(4)
-                if self.row != hit.frame { self.show(matches[0],at:hit.frame) }
             }
         }
     }
 
+    // Discard a slow tree read if the layout may have changed while it ran.
+    func unchanged(since start: TimeInterval) -> Bool {
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        return [CGEventType.scrollWheel,.leftMouseDown,.rightMouseDown].allSatisfy {
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState,eventType:$0) > elapsed
+        }
+    }
+
+    func present(_ snapshot: Snapshot, at p: CGPoint) {
+        guard let hit = snapshot.rows.first(where:{$0.frame.contains(p)}) else { return }
+        let matches = snapshot.models.filter{$0.name == hit.name}
+        if matches.count == 1 { show(matches[0],at:hit.frame) }
+    }
+
     func start() {
-        timer = Timer.scheduledTimer(withTimeInterval:0.08,repeats:true) { [weak self] _ in self?.tick() }
+        timer = Timer.scheduledTimer(withTimeInterval:0.04,repeats:true) { [weak self] _ in self?.tick() }
     }
 }
 
