@@ -2,7 +2,7 @@
 <plist version="1.0"><dict>
   <key>Label</key><string>local.cmux.github-dark.macmeters</string>
   <key>ProgramArguments</key>
-  <array><string>/usr/bin/python3</string><string>-B</string><string>@HOME@/.config/cmux-next/customize/monitor.py</string></array>
+  <array><string>@HOME@/.config/cmux-next/customize/cmux-monitor</string><string>--service</string></array>
   <key>RunAtLoad</key><true/>
   <key>ProcessType</key><string>Background</string>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
