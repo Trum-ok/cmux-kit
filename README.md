@@ -7,11 +7,11 @@ A dark theme, chat styles, and a project sidebar for cmux NEXT on macOS.
 | `themes/` | GitHub Dark Halftone, based on GitHub Dark Default. The theme uses `github-asymmetric.png` by default. The other PNGs are alternate backgrounds. |
 | `agent-pane/` | CSS for chat messages and Markdown code blocks. |
 | `sidebar/` | The `local/customize` extension, which lists workspaces, groups chats by project, and shows recent chats. |
-| `monitor/` | CPU and memory usage, window focus tracking, and a launchd template. |
+| `monitor/` | Swift monitor for CPU, memory, window focus and Git repository names, plus a launchd template. |
 
 ## Install or update
 
-The installer requires `/usr/bin/python3`. The monitor expects cmux NIGHTLY in `/Applications`.
+Install the Xcode Command Line Tools for Swift and the installer’s `/usr/bin/python3`. The compiled monitor runs directly on macOS and expects cmux NIGHTLY in `/Applications`.
 
 From the repository root, check which files will change.
 
@@ -19,7 +19,9 @@ From the repository root, check which files will change.
 ./scripts/install.sh --check
 ```
 
-The check exits with status 1 if any files differ or are missing. Save any local edits you want to keep before installing. The installer replaces matching files under `~/.config/cmux-next/themes`, `agent-pane`, and `customize`. It leaves unrelated files, app settings, and launchd services untouched.
+The check builds the Swift executable in a temporary directory. It exits with status 1 if installed files differ or are missing. Save any local edits before installing. The installer updates matching files under `~/.config/cmux-next` and writes the monitor job to `~/Library/LaunchAgents/local.cmux.github-dark.macmeters.plist`. It leaves unrelated files and app settings alone.
+
+To update only the monitor and its launch agent on an existing installation, use `--monitor-only` with both the check and the installation command. This preserves the installed sidebar, theme and chat styles.
 
 To pin a project by folder name, put the name on a single line in `.local/pinned-project` before installing. Git ignores this file.
 
@@ -28,7 +30,7 @@ To pin a project by folder name, put the name on a single line in `.local/pinned
 ./scripts/install.sh --check
 ```
 
-Run the installer again after editing the source files. Changes do not sync automatically.
+Run the installer again after editing the source files. The running service detects an atomically replaced executable on its next sample or reconnect and loads the new version. If the launch agent configuration changes, reload the job with launchctl.
 
 ## Set up a new Mac
 
@@ -42,8 +44,22 @@ cmux settings validate
 cmux settings reload-configuration
 ```
 
-If launchd already runs the monitor, skip this step. Otherwise, start it in a separate terminal.
+The monitor starts at login. To start it immediately on a new installation, run the following command once.
 
 ```sh
-/usr/bin/python3 -B ~/.config/cmux-next/customize/monitor.py
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/local.cmux.github-dark.macmeters.plist"
 ```
+
+If upgrading a running legacy monitor, unload the old job with `launchctl bootout "gui/$(id -u)/local.cmux.github-dark.macmeters"` before bootstrapping the new job. Verify that the sidebar updates before removing obsolete monitor files.
+
+## Check the monitor
+
+```sh
+./scripts/build-monitor.sh
+.local/cmux-monitor --once
+.local/cmux-monitor --dry-run
+```
+
+The first check prints CPU and RAM percentages after one second. The dry run checks the live cmux socket and local Git metadata, prints usage and a repository count every five seconds, and leaves the sidebar alone. Stop it with Ctrl-C.
+
+The service checks focus every 100 ms and refreshes repository names every minute. It stops when its executable or the sidebar catalog disappears. To inspect the running job, use `launchctl print "gui/$(id -u)/local.cmux.github-dark.macmeters"`.
