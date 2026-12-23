@@ -81,6 +81,9 @@ html body::after {
   70% { transform: translate3d(-12px,378px,0); }
   to { transform: translate3d(0,540px,0); }
 }
+html[data-page-inactive] body::after {
+  animation-play-state: paused;
+}
 @media (prefers-reduced-motion: reduce) {
   html body::after { animation: none; }
 }
