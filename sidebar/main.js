@@ -134,7 +134,7 @@ function renderProjects(){
       const item={id:"chat-"+c.id,chat:c.id,space:w?.id,host:c.machine,
         preview:c.preview,updated:c.updated_ms,project:c.project,
         title:c.title||w?.name||c.harness||"Chat",
-        unread:c.unread,active:!!w}
+        working:c.state==="working",unread:c.unread,active:!!w}
       const path=c.cwd||""
       if(!path||/\/agent-home\/|\/new-chat-\d+$/.test(path)){recent.push(item);continue}
       const key=(c.machine||"")+"|"+path
@@ -180,8 +180,70 @@ function renderProjects(){
     // After a reorder, AppKit still tests overlapping regions in their previous order.
     const next=JSON.stringify(out.map(r=>r.id))
     if(order!==next){order=next;revision++}
-    return out.map(r=>({...r,renderKey:revision+"-"+r.id}))
+    // Rebuild text only for layout changes. Working state affects opacity alone.
+    return out.map(r=>{
+      const layout=r.chat?JSON.stringify([r.title,r.indent,!!r.unread]):""
+      return {...r,renderKey:revision+"-"+r.id+layout}
+    })
   })
+  // Only update a glyph when its fade starts or reverses. The host interpolates
+  // opacity between those events, independently of the sidebar's refresh rate.
+  const cycleMs=2000, steps=20, fadeSteps=3, maxPrefix=25
+  const stepMs=cycleMs/steps
+  const [phase,advance]=signal(-1)
+  const animating=computed(()=>model().some(r=>r.working))
+  effect(()=>{
+    if(!animating())return
+    const timers=[]
+    let next=0
+    advance(-1)
+    // A late callback must not skip over the next letter.
+    const trigger=()=>{
+      advance(next)
+      next=(next+1)%steps
+    }
+    for(let i=0;i<steps/2;i++){
+      timers[i]=cmux.timer.after(1000+i*stepMs,()=>{
+        trigger()
+        timers[i]=cmux.timer.every(cycleMs/2,trigger)
+      })
+    }
+    onCleanup(()=>timers.forEach(id=>cmux.timer.clear(id)))
+  })
+  const segmenter=typeof Intl!=="undefined"&&Intl.Segmenter
+    ?new Intl.Segmenter(undefined,{granularity:"grapheme"}):null
+  function chatTitle(item,indent){
+    const name=item().title
+    const working=computed(()=>!!item().working)
+    const letters=segmenter?Array.from(segmenter.segment(name),part=>part.segment):Array.from(name)
+    // Reserve the end for a native label with an ellipsis.
+    const split=maxPrefix-(indent?4:0)-(item().unread?2:0)
+    const parts=letters.slice(0,split)
+    if(letters.length>split)parts.push(letters.slice(split).join(""))
+    const count=parts.filter(part=>part.trim()).length
+    let index=0
+    // A fade overlaps its neighbors, reaching full brightness as it starts to recede.
+    function glyph(text){
+      if(!text.trim())return Text("\u00a0").font("body").lineLimit(1)
+      const i=index++
+      const position=i*(steps-2*fadeSteps)/Math.max(1,count-1)
+      const enter=Math.floor(position)
+      const motion={duration:(fadeSteps-0.5+position-enter)*stepMs/1000,curve:"easeInOut"}
+      const lit=computed(()=>phase()>=enter&&phase()<enter+fadeSteps)
+      return Text(text).font("body").lineLimit(1)
+        .opacity(()=>!working()||lit()?1:0.45).animation(motion)
+    }
+    // Each native Text node adds about four points between adjacent glyphs.
+    const run=HStack({spacing:-3.9},parts.slice(0,split).map(glyph))
+      .fixedSize("horizontal").layoutPriority(1)
+    const line=HStack({spacing:-4},[
+      indent?Text(indent).font("body").fixedSize("horizontal"):null,
+      run,
+      parts.length>split?glyph(parts[split]).truncation("tail"):null,
+      Spacer()
+    ]).frame({minWidth:0,maxWidth:"infinity",alignment:"leading"}).clipped()
+    return VStack({spacing:0},[line]).padding({leading:8,trailing:item().unread?24:8})
+  }
   // Nesting the element at (0, 0) keeps cmux from applying the row offset twice during hit testing.
   const hitRow=view=>VStack({spacing:0},[view])
   return VStack({spacing:0},[
@@ -224,11 +286,12 @@ function renderProjects(){
           ]))
       }
       const selected=r.chat?()=>selection()?.chat===r.chat:()=>!r.folder&&selection()?.space===r.space
-      const row=Row({title:()=>indent+item().title,symbol:r.folder?"folder":null,selected})
+      const row=Row({title:r.chat?" ":()=>indent+item().title,symbol:r.folder?"folder":null,selected})
       if(r.chat)return hitRow(ZStack([
         row.padding(()=>({trailing:item().unread?16:0})),
+        chatTitle(item,indent),
         Circle().fill("#388BFD").frame({width:8,height:8})
-          .position({unit:"fraction",x:1,y:.5}).offset({x:-12}).opacity(()=>item().unread?1:0)
+          .position({unit:"fraction",x:0.94,y:.5}).opacity(()=>item().unread?1:0)
       ]).help(()=>chatPreview(item(),now())).onTap(()=>activate(item())))
       return hitRow(row.onTap(()=>activate(item())))
     })
