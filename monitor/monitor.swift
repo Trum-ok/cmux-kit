@@ -120,9 +120,10 @@ private func connectToApp() throws -> Int32 {
     return fd
 }
 
-private let request = Data("{\"id\":1,\"method\":\"snapshot.get\",\"params\":{}}\n".utf8)
+private let viewsRequest = Data("{\"id\":2,\"method\":\"apps.views\",\"params\":{}}\n".utf8)
+private let snapshotRequest = Data("{\"id\":1,\"method\":\"snapshot.get\",\"params\":{}}\n".utf8)
 
-private func snapshot(_ fd: Int32, buffer: inout [UInt8]) throws -> Data {
+private func exchange(_ fd: Int32, _ request: Data, buffer: inout [UInt8]) throws -> Data {
     let sent = request.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
     guard sent == request.count else { throw Failure.socket }
     var data = Data()
@@ -220,7 +221,10 @@ private func monitor(_ cpu: inout [UInt32], dryRun: Bool) throws {
     while true {
         let now = ProcessInfo.processInfo.systemUptime
         try autoreleasepool {
-            let data = try snapshot(fd, buffer: &buffer)
+            // cmux can serve stale pane focus until it processes a UI request.
+            // Drain the views reply first, but use only the snapshot for selection.
+            _ = try exchange(fd, viewsRequest, buffer: &buffer)
+            let data = try exchange(fd, snapshotRequest, buffer: &buffer)
             let due = now >= deadline
             guard due || data != previous else { return }
             let focus = try Selection(data)
