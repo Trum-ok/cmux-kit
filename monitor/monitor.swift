@@ -351,7 +351,7 @@ private func monitor(_ cpu: inout [UInt32], dryRun: Bool) throws {
             let data = try exchange(fd, snapshotRequest, buffer: &buffer)
             let due = now >= deadline
             // A pending click changes the sidebar scene before it changes focus.
-            let current = (last?.windows.count ?? 0) > 1 ? try sidebarRevisions(views) : []
+            let current = try sidebarRevisions(views)
             let changed = current != revisions
             revisions = current
             guard due || changed || data != previous else { return }

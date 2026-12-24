@@ -85,7 +85,9 @@ function renderProjects(ctx){
     const request=++navigation
     const before=windowFocus()
     try{
-      if(windows().length>1){
+      // Even a single window may list workspaces from a closed window.
+      // Use the monitor to attach them before selecting them.
+      if(windows().length){
         if(!before?.id)throw Error("Waiting for the window list")
         if(!pending()&&(r.chat?r.chat===before.chat:r.space===before.space))return
         requests.set(before.id,{window:before.id,space:r.space,chat:r.chat,host:r.host,at:Date.now()})
