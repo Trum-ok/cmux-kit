@@ -41,7 +41,7 @@ private func reading(_ previous: inout [UInt32]) throws -> String {
 }
 
 private func run(_ executable: String, _ arguments: [String], timeout: Int,
-                 checkSidebar: Bool = false) throws -> Data {
+                 checkSidebar: Bool = false, input: Data? = nil) throws -> Data {
     let task = Process()
     let pipe = Pipe()
     task.executableURL = URL(fileURLWithPath: executable)
@@ -52,7 +52,13 @@ private func run(_ executable: String, _ arguments: [String], timeout: Int,
     } else {
         task.standardError = FileHandle.nullDevice
     }
+    let stdin = input.map { _ in Pipe() }
+    if let stdin { task.standardInput = stdin }
     try task.run()
+    if let stdin, let input {
+        try stdin.fileHandleForWriting.write(contentsOf: input)
+        try stdin.fileHandleForWriting.close()
+    }
     DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .seconds(timeout)) { [weak task] in
         if let task, task.isRunning { task.terminate() }
     }
@@ -136,25 +142,115 @@ private func exchange(_ fd: Int32, _ request: Data, buffer: inout [UInt8]) throw
     throw Failure.response
 }
 
+private struct Tab: Decodable, Equatable {
+    let id: String
+    let agent_session: String?
+}
+
+private struct Pane: Decodable, Equatable {
+    let id: String
+    let selected_tab: String?
+    let tabs: [Tab]
+}
+
+private struct Window: Decodable, Equatable {
+    let id: String
+    let workspace: String?
+    let focused_pane: String?
+    let workspaces: [String]
+}
+
 private struct Selection: Equatable {
     let workspace: String?
     let chat: String?
+    let windows: [Window]
+    let panes: [String: [Pane]]
+
+    func session(in window: Window) -> String? {
+        let pane = panes[window.workspace ?? ""]?.first { $0.id == window.focused_pane }
+        return pane?.tabs.first { $0.id == pane?.selected_tab }?.agent_session
+    }
 
     init(_ data: Data) throws {
-        struct Tab: Decodable { let id: String; let agent_session: String? }
-        struct Pane: Decodable { let tabs: [Tab] }
         struct Screen: Decodable { let panes: [Pane] }
         struct Workspace: Decodable { let id: String; let screens: [Screen] }
         struct Focus: Decodable { let tab: String?; let workspace: String? }
-        struct Tree: Decodable { let workspaces: [Workspace]; let focus: Focus? }
+        struct Tree: Decodable { let workspaces: [Workspace]; let focus: Focus?; let windows: [Window] }
         struct Result: Decodable { let topology: Tree }
         struct Response: Decodable { let result: Result }
         let tree = try decoder.decode(Response.self, from: data).result.topology
+        windows = tree.windows
+        panes = Dictionary(tree.workspaces.map { ($0.id, $0.screens.flatMap(\.panes)) },
+                           uniquingKeysWith: { first, _ in first })
         workspace = tree.focus?.workspace
-        let space = tree.workspaces.first { $0.id == tree.focus?.workspace }
-        chat = space?.screens.lazy.flatMap(\.panes).flatMap(\.tabs)
+        chat = panes[workspace ?? ""]?.lazy.flatMap(\.tabs)
             .first { $0.id == tree.focus?.tab }?.agent_session
     }
+}
+
+// The extension action API accepts arguments but no explicit target. Resolve
+// the click against the live topology and keep the set of allowed actions fixed.
+private struct Navigation: Decodable {
+    let window: String
+    let space: String?
+    let chat: String?
+    let host: String?
+
+    func open(in state: Selection) throws {
+        guard let destination = state.windows.first(where: { $0.id == window }) else { throw Failure.response }
+        var target = space
+        var tab: String?
+        if let chat {
+            for (id, panes) in state.panes {
+                if let match = panes.lazy.flatMap(\.tabs).first(where: { $0.agent_session == chat }) {
+                    target = id
+                    tab = match.id
+                    if destination.workspaces.contains(id) { break }
+                }
+            }
+            if tab == nil {
+                guard let pane = destination.focused_pane else { throw Failure.response }
+                var args = ["--target", pane, "--session", chat]
+                if let host { args += ["--host", host] }
+                struct Opened: Decodable { let workspace: String; let tab: String }
+                struct Reply: Decodable { let result: Opened }
+                let output = try run(cmux, ["--json", "action", "run", "agent.openSessionTab", "--wait"] + args,
+                                     timeout: 4)
+                let opened = try decoder.decode(Reply.self, from: output).result
+                guard opened.workspace == destination.workspace else { throw Failure.response }
+                _ = try run(cmux, ["action", "run", "tab.focus", "--target", opened.tab, "--wait"], timeout: 4)
+                return
+            }
+        }
+        // Workspaces in a closed window still exist in the session. They have
+        // no current owner and need to be attached to the destination first.
+        guard let target, state.panes[target] != nil else { throw Failure.response }
+        var actions = [[String: Any]]()
+        if !destination.workspaces.contains(target) {
+            let owner = state.windows.first { $0.workspaces.contains(target) }
+            // Moving the last workspace would close the source window.
+            if owner?.workspaces.count == 1 {
+                _ = try run(cmux, ["action", "run", "workspace.newBelow", "--target", target, "--wait"], timeout: 4)
+            }
+            actions.append(["action": "moveWorkspaceToWindow", "target": target, "args": ["window": window]])
+        }
+        if destination.workspace != target {
+            actions.append(["action": "goToWorkspace", "args": ["workspace": target]])
+        }
+        if let tab { actions.append(["action": "tab.focus", "target": tab]) }
+        guard !actions.isEmpty else { return }
+        // Validate and apply the move, selection and tab focus in one UI transaction.
+        _ = try run(cmux, ["action", "run", "-"], timeout: 4,
+                    input: JSONSerialization.data(withJSONObject: actions))
+    }
+}
+
+private func sidebarRevisions(_ data: Data) throws -> [Int] {
+    struct View: Decodable { let app: String; let surface: String; let revision: Int? }
+    struct Result: Decodable { let views: [View] }
+    struct Response: Decodable { let result: Result }
+    return try decoder.decode(Response.self, from: data).result.views
+        .filter { $0.app == "local/customize" && $0.surface == "sidebarList" }.compactMap(\.revision)
 }
 
 // An open tab can be absent from the sidebar's chat.list feed.
@@ -168,9 +264,16 @@ private func chatDetails(_ id: String) throws -> [String: String]? {
 }
 
 private func publish(_ usage: String?, _ focus: Selection, _ repos: [String: String]?,
-                     details: [String: String]?, dryRun: Bool) throws {
-    let sample: [Any] = [usage as Any, focus.workspace as Any, focus.chat as Any, repos as Any, details as Any]
-    let data = try JSONSerialization.data(withJSONObject: sample)
+                     chats: [String: [String: String]], dryRun: Bool) throws {
+    let details = focus.chat.flatMap { chats[$0] }
+    let windows: [[String: Any]] = focus.windows.map { window in
+        let id = focus.session(in: window)
+        return ["id": window.id, "space": window.workspace as Any, "chat": id as Any,
+                "details": id.flatMap { chats[$0] } as Any]
+    }
+    let sample: [Any] = [usage as Any, focus.workspace as Any, focus.chat as Any,
+                         repos as Any, details as Any, windows]
+    let data = try JSONSerialization.data(withJSONObject: sample, options: .sortedKeys)
     if dryRun {
         if let usage, let repos {
             print("\(usage) (\(repos.count) repositories)")
@@ -178,8 +281,16 @@ private func publish(_ usage: String?, _ focus: Selection, _ repos: [String: Str
         }
         return
     }
-    _ = try run(cmux, ["macmeters", "sample", String(decoding: data, as: UTF8.self), "--json"],
+    let output = try run(cmux, ["macmeters", "sample", String(decoding: data, as: UTF8.self), "--json"],
                 timeout: 4, checkSidebar: true)
+    struct Value: Decodable { let navigation: String? }
+    struct Reply: Decodable { let value: Value }
+    if let json = try decoder.decode(Reply.self, from: output).value.navigation {
+        for request in try decoder.decode([Navigation].self, from: Data(json.utf8)) {
+            do { try request.open(in: focus) }
+            catch { NSLog("Could not open sidebar selection in its window") }
+        }
+    }
 }
 
 // Persist the cooldown across socket reconnects, including failed reload attempts.
@@ -227,6 +338,7 @@ private func monitor(_ cpu: inout [UInt32], dryRun: Bool) throws {
     var buffer = [UInt8](repeating: 0, count: 16384)
     var previous: Data?
     var last: Selection?
+    var revisions = [Int]()
     var repos = [String: String]()
     var chats = [String: [String: String]]()
     var deadline = 0.0, refresh = 0.0
@@ -235,13 +347,17 @@ private func monitor(_ cpu: inout [UInt32], dryRun: Bool) throws {
         try autoreleasepool {
             // cmux can serve stale pane focus until it processes a UI request.
             // Drain the views reply first, but use only the snapshot for selection.
-            _ = try exchange(fd, viewsRequest, buffer: &buffer)
+            let views = try exchange(fd, viewsRequest, buffer: &buffer)
             let data = try exchange(fd, snapshotRequest, buffer: &buffer)
             let due = now >= deadline
-            guard due || data != previous else { return }
+            // A pending click changes the sidebar scene before it changes focus.
+            let current = (last?.windows.count ?? 0) > 1 ? try sidebarRevisions(views) : []
+            let changed = current != revisions
+            revisions = current
+            guard due || changed || data != previous else { return }
             let focus = try Selection(data)
             previous = data
-            guard due || focus != last else { return }
+            guard due || changed || focus != last else { return }
             var usage: String?
             if due {
                 installation?.check()
@@ -253,10 +369,11 @@ private func monitor(_ cpu: inout [UInt32], dryRun: Bool) throws {
                     refresh = now + 60
                 }
             }
-            if let id = focus.chat, chats[id] == nil {
+            let sessions = focus.windows.compactMap(focus.session) + [focus.chat].compactMap { $0 }
+            for id in Set(sessions) where chats[id] == nil {
                 chats[id] = try? chatDetails(id)
             }
-            try publish(usage, focus, due ? repos : nil, details: focus.chat.flatMap { chats[$0] }, dryRun: dryRun)
+            try publish(usage, focus, due ? repos : nil, chats: chats, dryRun: dryRun)
             last = focus
         }
         let delay = now + 0.1 - ProcessInfo.processInfo.systemUptime

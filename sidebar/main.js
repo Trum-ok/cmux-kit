@@ -1,4 +1,29 @@
-const [windowFocus,setWindowFocus]=signal(null)
+const [globalFocus,setGlobalFocus]=signal(null)
+const [windows,setWindows]=signal([])
+const claimed=new Set()
+const requests=new Map()
+
+// cmux mounts a separate sidebar for each window, in creation order.
+// Keep the binding across extension reloads and changes in keyboard focus.
+function sidebarFocus(ctx){
+  const [id,bind]=ctx.keep("windowId",null)
+  effect(()=>{
+    const list=windows()
+    if(!list.length)return
+    const match=list.find(w=>w.id===id())||list.find(w=>!claimed.has(w.id))
+    if(match){
+      claimed.add(match.id)
+      if(match.id!==id())bind(match.id)
+    }
+  })
+  return computed(()=>windows().find(w=>w.id===id())||globalFocus())
+}
+
+function reply(){
+  const queue=Array.from(requests.values()).filter(r=>Date.now()-r.at<2000)
+  requests.clear()
+  return queue.length?{ok:true,navigation:JSON.stringify(queue)}:{ok:true}
+}
 function chatPreview(r,now){
   const minutes=Math.max(0,Math.floor((now-r.updated)/60000))
   const age=!r.updated?"":minutes<1?"now":minutes<60?minutes+"m":
@@ -21,7 +46,8 @@ function projectCard(args){
   if(!accessProjects)throw Error("Sidebar unavailable")
   return accessProjects(args)
 }
-function renderProjects(){
+function renderProjects(ctx){
+  const windowFocus=sidebarFocus(ctx)
   const [now,tick]=signal(Date.now())
   cmux.timer.every(60000,()=>tick(Date.now()))
   const chats=cmux.watch("chat.list")
@@ -59,6 +85,19 @@ function renderProjects(){
     const request=++navigation
     const before=windowFocus()
     try{
+      if(windows().length>1){
+        if(!before?.id)throw Error("Waiting for the window list")
+        if(!pending()&&(r.chat?r.chat===before.chat:r.space===before.space))return
+        requests.set(before.id,{window:before.id,space:r.space,chat:r.chat,host:r.host,at:Date.now()})
+        setPending({space:r.space,chat:r.chat,before})
+        cmux.timer.after(5000,()=>{
+          if(request!==navigation||!pending())return
+          requests.delete(before.id)
+          setPending(null)
+          cmux.toast({title:"Could not open the selection",message:"Check the sidebar monitor.",tone:"warning"})
+        })
+        return
+      }
       // cmux preserves the user gesture only until the first await.
       const opening=openTarget(r)
       const chat=r.chat||(before?.space===r.space?before.chat:null)
@@ -311,12 +350,21 @@ const chartIntervals = 12
 const [sample,update] = signal(null)
 function report({usage}) {
   if(usage.startsWith("[")){
-    const [reading,space,chat,repos,details]=JSON.parse(usage)
+    const [reading,space,chat,repos,details,list]=JSON.parse(usage)
+    if(list){
+      for(const id of claimed)if(!list.some(w=>w.id===id))claimed.delete(id)
+      const next=list.map(w=>{
+        const old=windows().find(o=>o.id===w.id)
+        return old&&old.space===w.space&&old.chat===w.chat&&old.details?.title===w.details?.title&&
+          old.details?.cwd===w.details?.cwd?old:w
+      })
+      if(next.length!==windows().length||next.some((w,i)=>w!==windows()[i]))setWindows(next)
+    }
     if(repos)setRepositories(repos)
-    const prev=windowFocus()
+    const prev=globalFocus()
     if(prev?.space!==space||prev?.chat!==chat||prev?.details?.title!==details?.title||
-       prev?.details?.cwd!==details?.cwd)setWindowFocus({space,chat,details})
-    if(!reading)return {ok:true}
+       prev?.details?.cwd!==details?.cwd)setGlobalFocus({space,chat,details})
+    if(!reading)return reply()
     usage=reading
   }
   const [cpu,ram] = String(usage).split(",").map(Number)
@@ -326,7 +374,7 @@ function report({usage}) {
   const history = previous && at-previous.at < 11000 ? previous.history.slice(-chartIntervals) : []
   history.push({cpu,ram})
   update({cpu,ram,at,history})
-  return {ok:true}
+  return reply()
 }
 function renderSection() {
   cmux.timer.every(5000, () => {

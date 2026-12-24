@@ -52,6 +52,12 @@ launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/local.cmux.github
 
 If upgrading a running legacy monitor, unload the old job with `launchctl bootout "gui/$(id -u)/local.cmux.github-dark.macmeters"` before bootstrapping the new job. Verify that the sidebar updates before removing obsolete monitor files.
 
+## Work in multiple windows
+
+Open another window with Command-Shift-N. Each sidebar highlights its own workspace and focused chat. Selecting a workspace or one of its open chats transfers the whole workspace, including its panes and tabs, to the window where you made the selection. A workspace can appear in only one window at a time. If moving it would empty the source window, the monitor first creates a replacement workspace there. A chat from history opens in the selected window’s focused pane.
+
+Install the sidebar, catalog and monitor together for this behavior. The sidebar binds each mount to a window in creation order and remembers its ID across extension reloads. The monitor uses the cmux window list and the selected tab in each focused pane to track changes.
+
 ## Optional reply buttons
 
 To request clickable answers across all local cmux chats, copy `agent-pane/turn-rules.json` to `~/.config/cmux-next/turn-rules.json`. If the destination already exists, append the `cmux-kit-choice-buttons` rule to the existing rules array. Place more specific start rules first because cmux uses the first matching rule per boundary. The theme installer leaves this file alone.
