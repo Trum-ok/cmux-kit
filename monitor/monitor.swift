@@ -269,7 +269,7 @@ private func publish(_ usage: String?, _ focus: Selection, _ repos: [String: Str
     let windows: [[String: Any]] = focus.windows.map { window in
         let id = focus.session(in: window)
         return ["id": window.id, "space": window.workspace as Any, "chat": id as Any,
-                "details": id.flatMap { chats[$0] } as Any]
+                "details": id.flatMap { chats[$0] } as Any, "workspaces": window.workspaces]
     }
     let sample: [Any] = [usage as Any, focus.workspace as Any, focus.chat as Any,
                          repos as Any, details as Any, windows]

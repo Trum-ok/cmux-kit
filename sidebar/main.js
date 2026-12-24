@@ -19,6 +19,24 @@ function sidebarFocus(ctx){
   return computed(()=>windows().find(w=>w.id===id())||globalFocus())
 }
 
+// With workspacesOnly, Command-1 starts at the first non-Home workspace
+// in this window. Other workspaces are still available by clicking.
+function workspaceRows(workspaces,order){
+  const remaining=new Map(workspaces.map(w=>[w.id,w]))
+  const rows=[]
+  function add(w,shortcut){
+    rows.push({id:"space-"+w.id,workspace:true,space:w.id,shortcut,title:w.name,auto:w.extra?.name_source==="auto"})
+  }
+  for(const id of order||[]){
+    const w=remaining.get(id)
+    if(!w)continue
+    remaining.delete(id)
+    add(w,rows.length<9?String(rows.length+1):"")
+  }
+  for(const w of remaining.values())add(w,"")
+  return rows
+}
+
 function reply(){
   const queue=Array.from(requests.values()).filter(r=>Date.now()-r.at<2000)
   requests.clear()
@@ -211,9 +229,7 @@ function renderProjects(ctx){
     const out=[]
     const chat=selection()?.chat
     header("Workspaces")
-    if(!collapsed().Workspaces)for(const [index,w] of workspaces.entries()){
-      out.push({id:"space-"+w.id,space:w.id,number:index+1,title:w.name,auto:w.extra?.name_source==="auto"})
-    }
+    if(!collapsed().Workspaces)out.push(...workspaceRows(workspaces,windowFocus()?.workspaces))
     function header(title){out.push({id:title,title,section:true})}
     function add(items,key,indent){
       const limit=limits()[key]??5
@@ -296,13 +312,16 @@ function renderProjects(ctx){
               ()=>show(item().limit>=item().count?5:item().count))]:[])
           ]))
       }
-      if(r.number)return hitRow(ZStack([
+      if(r.workspace)return hitRow(ZStack([
         Row({title:" ",selected:()=>selection()?.space===r.space}),
         HStack({spacing:6},[
-          Text(()=>item().number+".").font("body").monospaced().color("#9198A1").lineLimit(1),
           Text(()=>item().auto&&selection()?.space===r.space
             ?focusedChat()?.title||item().title:item().title).font("body").lineLimit(1).truncation("tail"),
-          Spacer()
+          Spacer(),
+          ()=>item().shortcut?ZStack([
+            RoundedRectangle({cornerRadius:3}).stroke("#9198A1").strokeWidth(1).frame({width:16,height:16}).opacity(.36),
+            Text(()=>item().shortcut).font(10).weight("medium").monospaced().color("#9198A1")
+          ]).frame({width:16,height:16}).layoutPriority(1):null
         ]).frame({maxWidth:"infinity",alignment:"leading"}).paddingHorizontal(8)
       ]).onTap(()=>activate(item())))
       const selected=()=>!!r.chat&&selection()?.chat===r.chat
@@ -358,7 +377,8 @@ function report({usage}) {
       const next=list.map(w=>{
         const old=windows().find(o=>o.id===w.id)
         return old&&old.space===w.space&&old.chat===w.chat&&old.details?.title===w.details?.title&&
-          old.details?.cwd===w.details?.cwd?old:w
+          old.details?.cwd===w.details?.cwd&&old.workspaces?.length===w.workspaces?.length&&
+          (!w.workspaces||w.workspaces.every((id,i)=>old.workspaces[i]===id))?old:w
       })
       if(next.length!==windows().length||next.some((w,i)=>w!==windows()[i]))setWindows(next)
     }
