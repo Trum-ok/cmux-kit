@@ -19,6 +19,7 @@ struct Window: Decodable, Equatable {
 }
 
 struct Selection: Equatable {
+    let homeSession: String?
     let workspace: String?
     let chat: String?
     let windows: [Window]
@@ -33,10 +34,12 @@ struct Selection: Equatable {
         struct Screen: Decodable { let panes: [Pane] }
         struct Workspace: Decodable { let id: String; let screens: [Screen] }
         struct Focus: Decodable { let tab: String?; let workspace: String? }
-        struct Tree: Decodable { let workspaces: [Workspace]; let focus: Focus?; let windows: [Window] }
+        struct Session: Decodable { let id: String; let home: Bool? }
+        struct Tree: Decodable { let sessions: [Session]?; let workspaces: [Workspace]; let focus: Focus?; let windows: [Window] }
         struct Result: Decodable { let topology: Tree }
         struct Response: Decodable { let result: Result }
         let tree = try JSONDecoder().decode(Response.self, from: data).result.topology
+        homeSession = tree.sessions?.first { $0.home == true }?.id
         windows = tree.windows
         panes = Dictionary(tree.workspaces.map { ($0.id, $0.screens.flatMap(\.panes)) },
                            uniquingKeysWith: { first, _ in first })
@@ -56,15 +59,18 @@ struct Navigation: Decodable {
 
     // A preceding request can move the last workspace or create a tab.
     // A broken socket must reach the reconnect loop, unlike a failed action.
-    static func perform(_ requests: [Navigation], current: () throws -> Selection) throws {
+    typealias Batch = ([[String: Any]]) throws -> Void
+
+    static func perform(_ requests: [Navigation], batch: Batch = cliBatch, current: () throws -> Selection) throws {
         for request in requests {
             let state = try current()
-            do { try request.open(in: state) }
+            do { try request.open(in: state, batch: batch) }
+            catch Failure.socket { throw Failure.socket }
             catch { NSLog("Could not open sidebar selection in its window") }
         }
     }
 
-    private func open(in state: Selection) throws {
+    private func open(in state: Selection, batch: Batch) throws {
         guard let destination = state.windows.first(where: { $0.id == window }) else { throw Failure.response }
         var target = space
         var tab: String?
@@ -110,6 +116,10 @@ struct Navigation: Decodable {
         }
         if let tab { actions.append(["action": "tab.focus", "target": tab]) }
         guard !actions.isEmpty else { return }
+        try batch(actions)
+    }
+
+    static func cliBatch(_ actions: [[String: Any]]) throws {
         _ = try run(cmux, ["action", "run", "-"], timeout: 4,
                     input: JSONSerialization.data(withJSONObject: actions))
     }

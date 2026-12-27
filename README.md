@@ -81,9 +81,13 @@ Run `npm run build` to type-check the TypeScript sources in `tsconfig.json` orde
 | `winter.ts` | Local New Year countdown |
 | `monitor.ts` | Monitor reports, charts and extension entry points |
 
+The sidebar keeps row keys when chats are inserted or removed. When rows trade places, it replaces only the crossing rows so AppKit updates their click targets. A chat moving between Projects and Recents also gets a new key because its indentation changes.
+
 When one window is open, the sidebar switches directly to a workspace listed in that window's latest report if the report is less than six seconds old and no previous selection is pending. The monitor still verifies focus. Chats, transfers and uncertain targets go through the monitor. The last queued click per window is kept for up to five seconds. Only monitor reports with a window list collect navigation. Plain CPU and RAM samples leave it pending. The sidebar checks the requested chat or workspace against actual focus, and warns immediately if no window report has arrived in 16 seconds after the monitor connected.
 
-Run `npm test` to rebuild, check JavaScript syntax, type-check the tests and run them against the compiled script. Run `npm run test:system` on macOS to check subprocess deadlines, background metadata reads, navigation across windows and installer rollback using isolated fixtures.
+The monitor reuses the app connection for workspace and tab selection batches. For sidebar reports it connects to the local daemon and checks the session ID against the home session in the app snapshot. Older hosts can use the CLI. The monitor does not retry a dispatched action if the reply is lost. Opening history and moving workspaces still use explicit, ordered CLI steps.
+
+Run `npm test` to rebuild, check JavaScript syntax, type-check the tests and run them against the compiled script. Run `npm run test:system` on macOS to check subprocess deadlines, background metadata reads, navigation across windows, socket transport and installer rollback using isolated fixtures.
 
 ## Check the monitor
 

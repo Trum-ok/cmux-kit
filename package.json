@@ -5,7 +5,7 @@
   "scripts": {
     "build": "tsc && node --check sidebar/main.js",
     "test": "npm run build && tsc -p tests && node --test tests/*.test.ts",
-    "test:system": "./scripts/test-command.sh && ./scripts/test-metadata.sh && ./scripts/test-navigation.sh && ./scripts/test-install.sh"
+    "test:system": "./scripts/test-command.sh && ./scripts/test-metadata.sh && ./scripts/test-navigation.sh && ./scripts/test-transport.sh && ./scripts/test-install.sh"
   },
   "devDependencies": {
     "@types/node": "24.19.5",

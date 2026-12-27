@@ -85,7 +85,14 @@ let metadata = Cache()
 let viewsRequest = 2, snapshotRequest = 1
 var views = 0, snapshotsRead = [Int](), publications = [Int]()
 var lastMethod = 0
-func connectToApp() throws -> Int32 { -1 }
+struct SampleChannel {
+    struct Unsupported: Error {}
+    static func discover(_ session: String) throws -> SampleChannel? { fatalError("No session") }
+}
+func connectToApp() throws -> (Int32, Bool) { (-1, false) }
+func runBatch(_ fd: Int32, _ actions: [[String: Any]], buffer: inout [UInt8]) throws {
+    fatalError("The simulated app only supports the CLI")
+}
 func exchange(_ fd: Int32, _ method: Int, buffer: inout [UInt8]) throws -> Data {
     defer { lastMethod = method }
     if method == viewsRequest {
@@ -105,7 +112,7 @@ func exchange(_ fd: Int32, _ method: Int, buffer: inout [UInt8]) throws -> Data 
 }
 func sidebarRevisions(_ data: Data) throws -> [Int] { [Int(data[0])] }
 func publish(_ usage: String?, _ focus: Selection, _ repos: [String: String]?,
-             chats: [String: [String: String]], dryRun: Bool) throws -> [Navigation] {
+             chats: [String: [String: String]], dryRun: Bool, samples: SampleChannel?) throws -> [Navigation] {
     publications.append(views)
     if publications.count == 2 { return [Navigation(window: "w", space: "b", chat: nil, host: nil)] }
     if publications.count == 3 { return [Navigation(window: "w", space: "a", chat: nil, host: nil)] }

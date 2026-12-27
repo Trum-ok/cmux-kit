@@ -4,47 +4,8 @@ import Foundation
 let cmux = "/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux"
 private let decoder = JSONDecoder()
 
-private func connectToApp() throws -> Int32 {
-    struct Identity: Decodable { let socket_path: String }
-    let info = try decoder.decode(Identity.self, from: run(cmux, ["identify", "--json"], timeout: 3))
-    var address = sockaddr_un()
-    address.sun_family = sa_family_t(AF_UNIX)
-    let path = Array(info.socket_path.utf8) + [0]
-    guard path.count <= MemoryLayout.size(ofValue: address.sun_path) else { throw Failure.socket }
-    withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path) }
-    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-    guard fd >= 0 else { throw Failure.socket }
-    var timeout = timeval(tv_sec: 2, tv_usec: 0)
-    var yes: Int32 = 1
-    let timeoutSize = socklen_t(MemoryLayout<timeval>.size)
-    let length = socklen_t(MemoryLayout<sockaddr_un>.size)
-    let connected = withUnsafePointer(to: &address) { pointer in
-        pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { addr in
-            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size)) == 0 &&
-            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, timeoutSize) == 0 &&
-            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, timeoutSize) == 0 &&
-            connect(fd, addr, length) == 0
-        }
-    }
-    guard connected else { close(fd); throw Failure.socket }
-    return fd
-}
-
 private let viewsRequest = Data("{\"id\":2,\"method\":\"apps.views\",\"params\":{}}\n".utf8)
 private let snapshotRequest = Data("{\"id\":1,\"method\":\"snapshot.get\",\"params\":{}}\n".utf8)
-
-private func exchange(_ fd: Int32, _ request: Data, buffer: inout [UInt8]) throws -> Data {
-    let sent = request.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
-    guard sent == request.count else { throw Failure.socket }
-    var data = Data()
-    while data.count < 16 * 1024 * 1024 {
-        let n = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
-        guard n > 0 else { throw Failure.socket }
-        data.append(buffer, count: n)
-        if buffer[n - 1] == 10 { return data }
-    }
-    throw Failure.response
-}
 
 private func sidebarRevisions(_ data: Data) throws -> [Int] {
     struct View: Decodable { let app: String; let surface: String; let revision: Int? }
@@ -55,7 +16,7 @@ private func sidebarRevisions(_ data: Data) throws -> [Int] {
 }
 
 private func publish(_ usage: String?, _ focus: Selection, _ repos: [String: String]?,
-                     chats: [String: [String: String]], dryRun: Bool) throws -> [Navigation] {
+                     chats: [String: [String: String]], dryRun: Bool, samples: SampleChannel?) throws -> [Navigation] {
     let details = focus.chat.flatMap { chats[$0] }
     let windows: [[String: Any]] = focus.windows.map { window in
         let id = focus.session(in: window)
@@ -72,8 +33,12 @@ private func publish(_ usage: String?, _ focus: Selection, _ repos: [String: Str
         }
         return []
     }
-    let output = try run(cmux, ["macmeters", "sample", String(decoding: data, as: UTF8.self), "--json"],
-                timeout: 4, checkSidebar: true)
+    let text = String(decoding: data, as: UTF8.self)
+    if let samples {
+        guard samples.session == focus.homeSession else { throw Failure.response }
+        return try samples.publish(text)
+    }
+    let output = try run(cmux, ["macmeters", "sample", text, "--json"], timeout: 4, checkSidebar: true)
     struct Value: Decodable { let navigation: String? }
     struct Reply: Decodable { let value: Value }
     guard let json = try decoder.decode(Reply.self, from: output).value.navigation else { return [] }
@@ -122,9 +87,10 @@ private struct Installation {
 private let metadata = Metadata()
 
 private func monitor(_ cpu: inout [UInt32], dryRun: Bool) throws {
-    let fd = try connectToApp()
+    let (fd, supportsBatch) = try connectToApp()
     defer { close(fd) }
     var buffer = [UInt8](repeating: 0, count: 16384)
+    var samples: SampleChannel?
     var previous: Data?
     var last: Selection?
     var revisions = [Int]()
@@ -164,10 +130,28 @@ private func monitor(_ cpu: inout [UInt32], dryRun: Bool) throws {
             }
             let sessions = focus.windows.compactMap(focus.session) + [focus.chat].compactMap { $0 }
             let cached = metadata.request(Set(sessions), now: now)
-            let requests = try publish(usage, focus, due || cached.version != generation ? cached.repos : nil,
-                                       chats: cached.chats, dryRun: dryRun)
+            if last == nil && !dryRun, let session = focus.homeSession {
+                samples = try SampleChannel.discover(session)
+            }
+            let requests: [Navigation]
+            do {
+                requests = try publish(usage, focus, due || cached.version != generation ? cached.repos : nil,
+                                       chats: cached.chats, dryRun: dryRun, samples: samples)
+            } catch is SampleChannel.Unsupported {
+                // Use the CLI for the next fresh snapshot, never replay this one.
+                samples = nil
+                last = focus
+                deadline = 0
+                return
+            }
             generation = cached.version
-            try Navigation.perform(requests) {
+            try Navigation.perform(requests, batch: { actions in
+                if supportsBatch {
+                    try runBatch(fd, actions, buffer: &buffer)
+                } else {
+                    try Navigation.cliBatch(actions)
+                }
+            }) {
                 _ = try exchange(fd, viewsRequest, buffer: &buffer)
                 return try Selection(exchange(fd, snapshotRequest, buffer: &buffer))
             }

@@ -31,7 +31,49 @@ type SidebarRow =
 
 type ProjectArgs = { key?: string; action?: string }
 
-// The row ID and revision in the ForEach key keep the kind stable across updates.
+// AppKit tests overlapping rows in their former order after a move. Rebuild
+// both sides of each crossing, but keep rows that only shifted after an insert
+// or removal. Each mount owns just its last visible set of positions.
+function createRowKeys() {
+  let previous: (SidebarRow & { renderKey: string })[] = []
+  let serial = 0
+  // A chat moving between Projects and Recents needs new static indentation.
+  const indent = (r: SidebarRow) => "indent" in r && r.indent
+  return (rows: SidebarRow[]) => {
+    // Most changes just update focus, labels or badges.
+    if (rows.length === previous.length && rows.every((r, i) =>
+      r.id === previous[i].id && indent(r) === indent(previous[i])
+    )) return rows.map((r, i) => Object.assign(r, { renderKey: previous[i].renderKey }))
+
+    const positions = new Map<string, number>()
+    previous.forEach((r, i) => positions.set(r.id, i))
+    // A crossing has a larger old index to its left or a smaller one to its
+    // right. Scan from both ends so a large move remains linear.
+    const crossed = new Set<number>()
+    let largest = -1
+    for (let i = 0; i < rows.length; i++) {
+      const index = positions.get(rows[i].id)
+      if (index === undefined) continue
+      if (index < largest) crossed.add(i)
+      else largest = index
+    }
+    let smallest = previous.length
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const index = positions.get(rows[i].id)
+      if (index === undefined) continue
+      if (index > smallest) crossed.add(i)
+      else smallest = index
+    }
+    previous = rows.map((row, i) => {
+      const index = positions.get(row.id)
+      const renderKey = index !== undefined && !crossed.has(i) && indent(previous[index]) === indent(row)
+        ? previous[index].renderKey : String(++serial)
+      return Object.assign(row, { renderKey })
+    })
+    return previous
+  }
+}
+
 function isRow<K extends SidebarRow["kind"]>(
   item: ReadValue<SidebarRow>,
   kind: K
@@ -127,8 +169,7 @@ function renderProjects(ctx: SidebarContext) {
     groupProjects(spaces.value() || [], chats.value() || [], fallback(), added(), pinnedProject)
   )
   effect(() => indexProjects(windowFocus()?.id, grouped().folders))
-  let order = "",
-    revision = 0
+  const keyRows = createRowKeys()
   const model = computed(() => {
     const { workspaces, folders, recent } = grouped()
     const out: SidebarRow[] = []
@@ -174,13 +215,7 @@ function renderProjects(ctx: SidebarContext) {
       }
     header("Recents")
     if (!collapsed().Recents) add(recent, "recent", false)
-    // After a reorder, AppKit still tests overlapping regions in their previous order.
-    const next = JSON.stringify(out.map((r) => r.id))
-    if (order !== next) {
-      order = next
-      revision++
-    }
-    return out.map((r) => ({ ...r, renderKey: revision + "-" + r.id }))
+    return keyRows(out)
   })
   // Let the host animate one label per working chat, with no JS frame timers.
   const shimmer = { effect: "shimmer", period: 2 }

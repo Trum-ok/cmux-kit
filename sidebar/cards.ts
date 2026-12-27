@@ -8,10 +8,26 @@ const [cardFolders, setCardFolders] = signal(new Map<string, CardFolder>())
 
 function indexProjects(windowId: string | undefined, folders: Map<string, Project>) {
   const live = new Set(windows().map((w) => w.id))
-  for (const id of foldersByWindow.keys()) if (!live.has(id)) foldersByWindow.delete(id)
-  foldersByWindow.set(windowId ?? "", Array.from(folders.values(), ({ key, name, host, path, pinned, items }) =>
+  const id = windowId ?? ""
+  let removed = false
+  for (const other of foldersByWindow.keys()) {
+    if (other !== id && !live.has(other)) {
+      foldersByWindow.delete(other)
+      removed = true
+    }
+  }
+  // Working state, unread markers and focus can change without affecting
+  // project metadata. Avoid invalidating every mounted sidebar in that case.
+  const before = foldersByWindow.get(id)
+  const entries = Array.from(folders.values(), ({ key, name, host, path, pinned, items }) =>
     ({ key, name, host, path, pinned, count: items.length })
-  ))
+  )
+  if (!removed && before?.length === entries.length && entries.every((entry, i) => {
+    const old = before[i]
+    return old.key === entry.key && old.name === entry.name && old.host === entry.host &&
+      old.path === entry.path && old.pinned === entry.pinned && old.count === entry.count
+  })) return
+  foldersByWindow.set(id, entries)
 
   const cards = new Map<string, CardFolder>()
   for (const group of foldersByWindow.values()) {
