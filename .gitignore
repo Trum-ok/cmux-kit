@@ -1,3 +1,5 @@
 .DS_Store
 __pycache__/
 .local/
+node_modules/
+/sidebar/main.js

@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "lib": [
+      "ES2020"
+    ],
+    "types": [],
+    "module": "none",
+    "outFile": "sidebar/main.js",
+    "strict": true,
+    "noEmitOnError": true
+  },
+  "files": [
+    "sidebar/cmux.d.ts",
+    "sidebar/navigation.ts",
+    "sidebar/model.ts",
+    "sidebar/cards.ts",
+    "sidebar/projects.ts",
+    "sidebar/winter.ts",
+    "sidebar/monitor.ts"
+  ]
+}

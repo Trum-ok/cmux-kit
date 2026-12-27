@@ -4,7 +4,7 @@ A dark theme, chat styles, and a project sidebar for cmux NEXT on macOS.
 
 | Directory | Contents |
 | --- | --- |
-| `themes/` | GitHub Dark Halftone, based on GitHub Dark Default. The theme uses `github-asymmetric.png` by default. The other PNGs are alternate backgrounds. |
+| `themes/` | GitHub Dark Halftone, based on GitHub Dark Default. The theme uses `github-asymmetric.png` by default. The other PNGs are alternate backgrounds. `github-plus.png` is a compatibility alias for `github-halftone.png`. |
 | `agent-pane/` | Chat styles and an optional rule for two-button replies. |
 | `sidebar/` | The `local/customize` extension, which lists workspaces, groups chats by project, and shows recent chats. |
 | `monitor/` | Swift monitor for CPU, memory, window focus and Git repository names, plus a launchd template. |
@@ -13,17 +13,18 @@ A dark theme, chat styles, and a project sidebar for cmux NEXT on macOS.
 
 Install the Xcode Command Line Tools for Swift and the installer’s `/usr/bin/python3`. The compiled monitor runs directly on macOS and expects cmux NIGHTLY in `/Applications`.
 
-From the repository root, check which files will change.
+For a full installation, use Node.js 24 and npm. From the repository root, install the build dependencies and check which files will change.
 
 ```sh
+npm ci
 ./scripts/install.sh --check
 ```
 
-The check builds the Swift executable in a temporary directory. It exits with status 1 if installed files differ or are missing. Save any local edits before installing. The installer updates matching files under `~/.config/cmux-next` and writes the monitor job to `~/Library/LaunchAgents/local.cmux.github-dark.macmeters.plist`. It leaves unrelated files and app settings alone.
+The check and the installer both compile the sidebar to `sidebar/main.js` and build the Swift monitor in a temporary directory. The check exits with status 1 if installed files differ or are missing. Save any local edits before installing. The installer updates matching files under `~/.config/cmux-next` and writes the monitor job to `~/Library/LaunchAgents/local.cmux.github-dark.macmeters.plist`. It leaves unrelated files and app settings alone. Files are staged before replacement, with the monitor replaced last. The installer attempts to restore replaced files on errors. A power failure or forced termination can interrupt recovery.
 
-To update only the monitor and its launch agent on an existing installation, use `--monitor-only` with both the check and the installation command. This preserves the installed sidebar, theme and chat styles.
+To update only the monitor and its launch agent on an existing installation, use `--monitor-only` with both the check and the installation command. This requires an installed sidebar catalog, skips the Node.js build and preserves the installed sidebar, theme and chat styles.
 
-To pin a project by folder name, put the name on a single line in `.local/pinned-project` before installing. Git ignores this file.
+To pin a project by folder name, put the name on a single line in `.local/pinned-project` before installing. Git ignores this file. If it is missing, the installer preserves the installed pin, including pins from the JavaScript version. Leave the file empty to clear a pin.
 
 ```sh
 ./scripts/install.sh
@@ -66,6 +67,24 @@ To request clickable answers across all local cmux chats, copy `agent-pane/turn-
 
 From the next prompt, the rule asks agents to use `acpmux_wrap_up` for a choice between two options at the end of a reply. Each button sends a text reply. Agents without access to the tool can use a numbered list. To disable this behavior, remove the rule by ID.
 
+## Develop the sidebar
+
+Run `npm run build` to type-check the TypeScript sources in `tsconfig.json` order and emit one standalone `sidebar/main.js` for cmux. Git ignores the generated file. No Node.js runtime is needed in the extension.
+
+| Sidebar file | Responsibility |
+| --- | --- |
+| `cmux.d.ts` | Host API declarations |
+| `navigation.ts` | Window bindings, click queue and selection feedback |
+| `model.ts` | Chat grouping and discovery of newly opened folders |
+| `cards.ts` | Shared pin and expansion settings, unique project labels |
+| `projects.ts` | Workspace and project rows, menus and chat previews |
+| `winter.ts` | Local New Year countdown |
+| `monitor.ts` | Monitor reports, charts and extension entry points |
+
+The last click per window is queued for up to five seconds. Only monitor reports with a window list collect navigation. Plain CPU and RAM samples leave it pending. The sidebar checks the requested chat or workspace against actual focus, and warns immediately if no window report has arrived in 16 seconds after the monitor connected.
+
+Run `npm test` to rebuild, check JavaScript syntax, type-check the tests and run them against the compiled script. Run `npm run test:system` on macOS to check subprocess deadlines, background metadata reads, navigation across windows and installer rollback using isolated fixtures.
+
 ## Check the monitor
 
 ```sh
@@ -76,4 +95,4 @@ From the next prompt, the rule asks agents to use `acpmux_wrap_up` for a choice 
 
 The first check prints CPU and RAM percentages after one second. The dry run checks the live cmux socket and local Git metadata, prints usage and a repository count every five seconds, and leaves the sidebar alone. Stop it with Ctrl-C.
 
-The service checks focus every 100 ms and refreshes repository names every minute. It stops when its executable or the sidebar catalog disappears. To inspect the running job, use `launchctl print "gui/$(id -u)/local.cmux.github-dark.macmeters"`.
+The service checks focus every 100 ms and refreshes repository names every minute. Git and chat lookups run in the background, so the first dry-run sample can show zero repositories. The monitor refreshes window state before each queued action. It stops when its executable or the sidebar catalog disappears. To inspect the running job, use `launchctl print "gui/$(id -u)/local.cmux.github-dark.macmeters"`.
