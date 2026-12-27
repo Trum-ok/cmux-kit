@@ -21,6 +21,7 @@ interface Pending {
   space?: string
   chat?: string | null
   window?: string
+  confirmAfter?: number
 }
 
 const [globalFocus, setGlobalFocus] = signal<Focus | null>(null)
@@ -47,6 +48,7 @@ function sidebarFocus(ctx: SidebarContext) {
 const navigationTimeout = 5000
 const monitorTimeout = 16000
 let lastReport = 0
+const [reportNumber, setReportNumber] = signal(0)
 
 // Only a window report from the monitor can collect clicks. Plain meter
 // samples are also accepted from the CLI and must leave the queue intact.
@@ -56,6 +58,7 @@ function reply(list: WindowFocus[]) {
     (r) => lastReport - r.at < navigationTimeout && list.some((w) => w.id === r.window)
   )
   requests.clear()
+  setReportNumber(reportNumber() + 1)
   return queue.length ? { ok: true, navigation: JSON.stringify(queue) } : { ok: true }
 }
 
@@ -66,8 +69,11 @@ function createNavigation(windowFocus: ReadValue<Focus | null>, spaces: Watch<Wo
     const target = pending()
     const actual = windowFocus()
     if (!target || !actual || target.window !== actual.id) return
+    // A → B → A can still show A while the monitor is opening B.
+    // The pickup snapshot precedes the action. Wait for the next report,
+    // including when focus ends up unchanged and windows() keeps its value.
+    if (target.confirmAfter !== undefined && reportNumber() <= target.confirmAfter) return
     if (target.chat ? target.chat !== actual.chat : target.space !== actual.space) return
-    if (target.window) requests.delete(target.window)
     setPending(null)
   })
   const selection = computed(() => pending() || windowFocus())
@@ -83,25 +89,22 @@ function createNavigation(windowFocus: ReadValue<Focus | null>, spaces: Watch<Wo
     return cmux.actions.run("goToWorkspace", { workspace: workspace.extra?.key || workspace.id })
   }
   async function activate(r: Target) {
-    const request = ++navigation
     const before = windowFocus()
+    const previous = pending()
+    if (previous && previous.window === before?.id &&
+        (r.chat ? r.chat === previous.chat : !previous.chat && r.space === previous.space)) return
+    const request = ++navigation
     try {
-      // Even a single window may list workspaces from a closed window.
-      // Use the monitor to attach them before selecting them.
-      if (windows().length) {
+      const list = windows()
+      if (list.length) {
         const windowId = before?.id
         if (!windowId) throw Error("Waiting for the window list")
-        if (Date.now() - lastReport >= monitorTimeout)
+        const at = Date.now()
+        const age = at - lastReport
+        if (age >= monitorTimeout)
           throw Error("The sidebar monitor is offline. Check the monitor and try again.")
-        if (!pending() && (r.chat ? r.chat === before.chat : r.space === before.space)) return
-        requests.set(windowId, {
-          window: windowId,
-          space: r.space,
-          chat: r.chat,
-          host: r.host,
-          at: Date.now()
-        })
-        setPending({ space: r.space, chat: r.chat, window: windowId })
+        if (!previous && (r.chat ? r.chat === before.chat : r.space === before.space)) return
+        const target = { space: r.space, chat: r.chat, window: windowId }
         cmux.timer.after(navigationTimeout, () => {
           if (request !== navigation || !pending()) return
           requests.delete(windowId)
@@ -112,6 +115,24 @@ function createNavigation(windowFocus: ReadValue<Focus | null>, spaces: Watch<Wo
             tone: "warning"
           })
         })
+        // The action API cannot target a window. A closed window's workspaces
+        // may still be listed, so require fresh ownership as well as a live row.
+        if (!previous && !r.chat && r.space && list.length === 1 && list[0].id === windowId &&
+            age >= 0 && age < 6000 && list[0].workspaces.includes(r.space) &&
+            spaces.value()?.some((w) => w.id === r.space)) {
+          setPending(target)
+          try {
+            await openTarget(r)
+            return
+          } catch (error) {
+            if (request !== navigation || !pending()) return
+            // Only a denied action is safe to reroute. A timeout may have run.
+            if (!/actions:run|permission denied|not authorized|missing scope/i.test(errorMessage(error)))
+              throw error
+          }
+        }
+        requests.set(windowId, { ...target, host: r.host, at })
+        setPending({ ...target, confirmAfter: reportNumber() + 1 })
         return
       }
       // cmux preserves the user gesture only until the first await.

@@ -60,5 +60,67 @@ do {
 }
 print("Navigation checks passed")
 SWIFT
-xcrun swiftc monitor/Navigation.swift "$tmp/main.swift" -o "$tmp/test"
-"$tmp/test"
+
+# Exercise the monitor loop against a virtual clock and a fixed topology.
+# The first confirmation returns another click even though focus is unchanged.
+sed -n '/^private func monitor(/,/^}/p' monitor/monitor.swift >> "$tmp/main.swift"
+cat >> "$tmp/main.swift" <<'SWIFT'
+
+enum ProcessInfo { static let processInfo = Clock() }
+final class Clock { var systemUptime = 1.0 }
+enum Thread {
+    static func sleep(forTimeInterval delay: Double) {
+        precondition(delay > 0 && delay <= 0.021)
+        ProcessInfo.processInfo.systemUptime += delay
+    }
+}
+struct Installation { func check() {} }
+let installation: Installation? = nil
+func reading(_ cpu: inout [UInt32]) throws -> String { "0,0" }
+struct Cache {
+    let version = 0, repos = [String: String](), chats = [String: [String: String]]()
+    func request(_ sessions: Set<String>, now: Double) -> Cache { self }
+}
+let metadata = Cache()
+let viewsRequest = 2, snapshotRequest = 1
+var views = 0, snapshotsRead = [Int](), publications = [Int]()
+var lastMethod = 0
+func connectToApp() throws -> Int32 { -1 }
+func exchange(_ fd: Int32, _ method: Int, buffer: inout [UInt8]) throws -> Data {
+    defer { lastMethod = method }
+    if method == viewsRequest {
+        views += 1
+        if views == 24 { throw Failure.socket }
+        return Data([views < 3 ? 0 : views < 17 ? 1 : 2])
+    }
+    precondition(lastMethod == viewsRequest)
+    snapshotsRead.append(views)
+    let topology = #"""
+    {"result":{"topology":{
+      "workspaces":[{"id":"a","screens":[]},{"id":"b","screens":[]}],
+      "windows":[{"id":"w","workspaces":["a","b"]}]
+    }}}
+    """#
+    return Data(topology.utf8)
+}
+func sidebarRevisions(_ data: Data) throws -> [Int] { [Int(data[0])] }
+func publish(_ usage: String?, _ focus: Selection, _ repos: [String: String]?,
+             chats: [String: [String: String]], dryRun: Bool) throws -> [Navigation] {
+    publications.append(views)
+    if publications.count == 2 { return [Navigation(window: "w", space: "b", chat: nil, host: nil)] }
+    if publications.count == 3 { return [Navigation(window: "w", space: "a", chat: nil, host: nil)] }
+    return []
+}
+events = []
+var cpu = [UInt32]()
+do { try monitor(&cpu, dryRun: false) } catch Failure.socket {}
+precondition(events == ["select b", "select a"])
+precondition(publications == [1, 3, 5, 7, 17])
+precondition(snapshotsRead.prefix(9) == [1, 3, 4, 5, 6, 7, 8, 9, 10])
+precondition(!snapshotsRead.contains(12) && snapshotsRead.contains(15))
+// A direct switch changes the revision without queuing a monitor action.
+precondition(snapshotsRead.contains(18) && snapshotsRead.contains(19) && !snapshotsRead.contains(23))
+print("Monitor polling checks passed")
+SWIFT
+xcrun swiftc monitor/Navigation.swift "$tmp/main.swift" -o "$tmp/test-monitor"
+"$tmp/test-monitor"

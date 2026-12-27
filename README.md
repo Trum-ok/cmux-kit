@@ -81,7 +81,7 @@ Run `npm run build` to type-check the TypeScript sources in `tsconfig.json` orde
 | `winter.ts` | Local New Year countdown |
 | `monitor.ts` | Monitor reports, charts and extension entry points |
 
-The last click per window is queued for up to five seconds. Only monitor reports with a window list collect navigation. Plain CPU and RAM samples leave it pending. The sidebar checks the requested chat or workspace against actual focus, and warns immediately if no window report has arrived in 16 seconds after the monitor connected.
+When one window is open, the sidebar switches directly to a workspace listed in that window's latest report if the report is less than six seconds old and no previous selection is pending. The monitor still verifies focus. Chats, transfers and uncertain targets go through the monitor. The last queued click per window is kept for up to five seconds. Only monitor reports with a window list collect navigation. Plain CPU and RAM samples leave it pending. The sidebar checks the requested chat or workspace against actual focus, and warns immediately if no window report has arrived in 16 seconds after the monitor connected.
 
 Run `npm test` to rebuild, check JavaScript syntax, type-check the tests and run them against the compiled script. Run `npm run test:system` on macOS to check subprocess deadlines, background metadata reads, navigation across windows and installer rollback using isolated fixtures.
 
@@ -95,4 +95,4 @@ Run `npm test` to rebuild, check JavaScript syntax, type-check the tests and run
 
 The first check prints CPU and RAM percentages after one second. The dry run checks the live cmux socket and local Git metadata, prints usage and a repository count every five seconds, and leaves the sidebar alone. Stop it with Ctrl-C.
 
-The service checks focus every 100 ms and refreshes repository names every minute. Git and chat lookups run in the background, so the first dry-run sample can show zero repositories. The monitor refreshes window state before each queued action. It stops when its executable or the sidebar catalog disappears. To inspect the running job, use `launchctl print "gui/$(id -u)/local.cmux.github-dark.macmeters"`.
+The service checks sidebar revisions every 20 ms and reads the full workspace layout every 100 ms while idle. After a revision change it checks the layout at 20 ms intervals for 80 ms to catch delayed direct switches. After a queued action, it reports focus immediately and checks for late updates for 80 ms. Repository names refresh every minute. Git and chat lookups run in the background, so the first dry-run sample can show zero repositories. The monitor refreshes window state before each queued action. It stops when its executable or the sidebar catalog disappears. To inspect the running job, use `launchctl print "gui/$(id -u)/local.cmux.github-dark.macmeters"`.

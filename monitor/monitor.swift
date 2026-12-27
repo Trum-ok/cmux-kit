@@ -128,6 +128,9 @@ private func monitor(_ cpu: inout [UInt32], dryRun: Bool) throws {
     var previous: Data?
     var last: Selection?
     var revisions = [Int]()
+    var nextSnapshot = 0.0
+    var confirm = false
+    var confirmUntil = 0.0
     var deadline = 0.0
     var generation = -1
     while true {
@@ -136,12 +139,19 @@ private func monitor(_ cpu: inout [UInt32], dryRun: Bool) throws {
             // cmux can serve stale pane focus until it processes a UI request.
             // Drain the views reply first, but use only the snapshot for selection.
             let views = try exchange(fd, viewsRequest, buffer: &buffer)
-            let data = try exchange(fd, snapshotRequest, buffer: &buffer)
-            let due = now >= deadline
-            // A pending click changes the sidebar scene before it changes focus.
             let current = try sidebarRevisions(views)
-            let changed = current != revisions || metadata.version != generation
+            let due = now >= deadline
+            // A pending click changes the sidebar revision before focus moves.
+            // Keep the full topology on its slower cadence while idle.
+            // Direct workspace switches also change the highlight before the
+            // host can report focus. Recheck briefly even without a queued action.
+            if last != nil && current != revisions { confirmUntil = now + 0.08 }
+            let changed = current != revisions || metadata.version != generation || confirm
             revisions = current
+            confirm = false
+            guard due || changed || now >= nextSnapshot || now < confirmUntil else { return }
+            let data = try exchange(fd, snapshotRequest, buffer: &buffer)
+            nextSnapshot = now + 0.1
             guard due || changed || data != previous else { return }
             let focus = try Selection(data)
             previous = data
@@ -162,8 +172,15 @@ private func monitor(_ cpu: inout [UInt32], dryRun: Bool) throws {
                 return try Selection(exchange(fd, snapshotRequest, buffer: &buffer))
             }
             last = focus
+            if !requests.isEmpty {
+                // Run one normal cycle immediately so its reply can carry another
+                // click. A late focus change gets a short burst of snapshot checks.
+                confirm = true
+                confirmUntil = ProcessInfo.processInfo.systemUptime + 0.08
+            }
         }
-        let delay = now + 0.1 - ProcessInfo.processInfo.systemUptime
+        if confirm { continue }
+        let delay = now + 0.02 - ProcessInfo.processInfo.systemUptime
         if delay > 0 { Thread.sleep(forTimeInterval: delay) }
     }
 }
