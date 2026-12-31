@@ -14,9 +14,9 @@
 
 ## Commit and push
 
-- Commit only when the user explicitly requests or approves a Git commit for the task. Implementation, preview, and local installation do not authorize a commit.
+- Commit only when the user explicitly requests or approves a commit or push for the task. Implementation, preview, and local installation do not authorize a commit.
 - A commit request includes merging the task branch into `main` unless the user specifies otherwise. Commit only the task changes, merge from the primary checkout, then verify and clean up as described below.
-- Push only on a separate explicit request. Push `main` to its upstream by default.
+- Push only when explicitly requested. A push request includes any remaining commit and merge steps above. Commit only pending task changes, skip the merge if `main` already contains the task changes, then push `main` to its upstream unless the user specifies otherwise.
 
 ## Agent worktrees
 
